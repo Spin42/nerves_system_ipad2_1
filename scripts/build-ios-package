@@ -134,9 +134,11 @@ size=1024
 [ ! -s /var/root/.nerves-partition-mib ] || size=$(cat /var/root/.nerves-partition-mib)
 if "$tool" status | grep -q '^present'; then
     echo "Nerves storage is already set up."
-elif ! /sbin/fsck_hfs -n -l /dev/disk0s1s2 >/var/log/nerves-ipad2-fsck.log 2>&1; then
+elif ! report=$(/sbin/fsck_hfs -n -l /dev/disk0s1s2 2>&1); then
+    # fsck_hfs refuses a live check whose output goes to the volume it checks,
+    # so the report is kept in memory.
     echo "The Data filesystem did not pass its check; storage was not changed."
-    echo "See /var/log/nerves-ipad2-fsck.log."
+    echo "$report"
 else
     "$tool" ensure "$size" --yes
     status=$?

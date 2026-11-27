@@ -34,6 +34,7 @@ extern int *__error(void);
 #define DKIOCGETBLOCKSIZE 0x40046418UL
 #define DKIOCGETBLOCKCOUNT 0x40086419UL
 #define HFSIOC_RESIZE_VOLUME 0x80086802UL
+#define O_RDWR_SHLOCK (2 | 0x10)
 /* Free space that must remain on Data after the shrink. */
 #define RESERVE_BYTES (512ULL << 20)
 
@@ -131,7 +132,9 @@ int main(int argc, char **argv)
     }
     if (!supported_device())
         return 10;
-    fd = open(DISK, ensure ? 2 : 0);
+    /* iOS refuses a plain read-write open of this in-use device (EBUSY);
+     * it grants one that takes a shared lock. */
+    fd = open(DISK, ensure ? O_RDWR_SHLOCK : 0);
     if (fd < 0) {
         printf("cannot open %s (errno %d); run as root\n", DISK, *__error());
         return 10;
