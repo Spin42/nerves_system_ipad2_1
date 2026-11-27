@@ -1,0 +1,77 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Plan a new GPT partition carved from the end of the iOS Data partition.
+ * Pure computation on sector images; no I/O. Shared by the iOS tool and the
+ * host tests. All multi-byte fields are little-endian, as on disk. */
+#ifndef NERVES_GPT_PLAN_H
+#define NERVES_GPT_PLAN_H
+
+enum {
+    GPT_SECTOR = 8192,
+    GPT_ENTRY = 128,
+    /* iOS's managed GPT starts four sectors into LwVM's first chunk, and
+     * LwVM maps storage in 16 MiB chunks. A partition boundary that is not
+     * on a chunk edge cannot be published. */
+    GPT_CHUNK_SECTORS = 2048,
+    GPT_CHUNK_BIAS = 4,
+};
+
+/* The only disk this tool is validated for: iPad2,1 (K93AP), 16 GB,
+ * PPN package 020076P, as iOS 9.3.5 presents it on /dev/rdisk0s1. */
+#define GPT_DISK_SECTORS 1947655ULL
+#define GPT_PRIMARY_HEADER 1ULL
+#define GPT_PRIMARY_ENTRIES 2ULL
+#define GPT_BACKUP_ENTRIES 1947652ULL
+#define GPT_BACKUP_HEADER 1947654ULL
+
+struct gpt_entry_view {
+    unsigned long long first, last; /* LBA, inclusive */
+    char name[37];                  /* ASCII rendering of the UTF-16 name */
+};
+
+struct gpt_table {
+    unsigned entries;
+    struct gpt_entry_view entry[4];
+};
+
+enum gpt_error {
+    GPT_OK = 0,
+    GPT_BAD_HEADER,      /* signature, revision, size, CRC or self/alternate LBA */
+    GPT_BAD_ENTRIES,     /* entry array CRC, count, order or copies differ */
+    GPT_UNEXPECTED_LAYOUT, /* not exactly System followed by Data */
+    GPT_ALREADY_PRESENT, /* a partition with the requested name exists */
+    GPT_BAD_REQUEST,     /* size not a positive number of chunks, or too large */
+    GPT_NOT_ALIGNED,     /* the Data partition does not end on a chunk edge */
+};
+
+/* Validate both headers and both entry arrays and describe the table. */
+enum gpt_error gpt_read(const unsigned char primary_header[GPT_SECTOR],
+                        const unsigned char primary_entries[GPT_SECTOR],
+                        const unsigned char backup_entries[GPT_SECTOR],
+                        const unsigned char backup_header[GPT_SECTOR],
+                        struct gpt_table *table);
+
+struct gpt_request {
+    unsigned long long sectors;      /* size of the new partition */
+    unsigned char type_guid[16];     /* on-disk byte order */
+    unsigned char unique_guid[16];   /* on-disk byte order */
+    const char *name;                /* ASCII, at most 36 characters */
+};
+
+struct gpt_plan {
+    unsigned long long data_first, data_last_before, data_last_after;
+    unsigned long long new_first, new_last;
+    /* Replacement images, in the order they must be written. */
+    unsigned char backup_entries[GPT_SECTOR], backup_header[GPT_SECTOR];
+    unsigned char primary_header[GPT_SECTOR], primary_entries[GPT_SECTOR];
+};
+
+/* Shrink the second (Data) partition by request->sectors and append a third
+ * partition in the released range. Inputs are left untouched. */
+enum gpt_error gpt_plan_append(const unsigned char primary_header[GPT_SECTOR],
+                               const unsigned char primary_entries[GPT_SECTOR],
+                               const unsigned char backup_entries[GPT_SECTOR],
+                               const unsigned char backup_header[GPT_SECTOR],
+                               const struct gpt_request *request, struct gpt_plan *plan);
+
+const char *gpt_error_text(enum gpt_error error);
+#endif

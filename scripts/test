@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Host tests. Set GPT_FIXTURE to a file of (old, new) sector pairs captured
+# from a real iPad2,1 to also replay that transaction.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+cc -std=gnu11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+    "$root/test/test_gpt_plan.c" "$root/ios/partition/gpt_plan.c" -o "$out/test_gpt_plan"
+"$out/test_gpt_plan" ${GPT_FIXTURE:+"$GPT_FIXTURE"}

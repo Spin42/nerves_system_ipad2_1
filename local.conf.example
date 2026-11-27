@@ -1,0 +1,6 @@
+# Copy to local.conf and adjust. These point at tools and boot files that are
+# not part of this repository.
+BOOT_ASSETS=$HOME/Projects/ipad2/build/k93-nand-root/pcless
+KLOADER=$HOME/Projects/ipad2/vendor/Legacy-iOS-Kit/resources/kloader/kloader
+IOS_LD=$HOME/Projects/ipad2/build/cctools/bin/arm-apple-darwin11-ld
+LDID=$HOME/Projects/ipad2/vendor/Legacy-iOS-Kit/bin/linux/x86_64/ldid

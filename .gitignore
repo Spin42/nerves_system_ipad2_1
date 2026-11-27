@@ -1,0 +1,6 @@
+build/
+local.conf
+_build/
+deps/
+.nerves/
+*.fw
