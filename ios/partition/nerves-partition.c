@@ -6,9 +6,9 @@
  *   nerves-partition ensure [MiB] --yes  shrink Data and add the partition if absent
  *
  * The partition is taken from the end of Data. Data's HFS volume is shrunk
- * with Apple's own resize request while mounted, then a third entry is added
- * to the GPT that iOS manages on /dev/rdisk0s1. iOS publishes the partition
- * as /dev/disk0s1s3 after the next restart. Run as root.
+ * with Apple's own resize request while mounted, then one entry is appended
+ * to the GPT that iOS manages on /dev/rdisk0s1; other partitions are left as
+ * they are. iOS publishes the partition after the next restart. Run as root.
  *
  * Exit status: 0 done or already present, 2 usage, 10 unsupported device,
  * 11 unexpected disk layout, 12 not enough free space, 13 the HFS resize
@@ -166,8 +166,6 @@ int main(int argc, char **argv)
     error = gpt_plan_append(before[2], before[3], before[0], before[1], &request, &plan);
     if (error) {
         printf("unexpected: %s\n", gpt_error_text(error));
-        if (error == GPT_UNEXPECTED_LAYOUT)
-            printf("This tool only adds a third partition after System and Data.\n");
         return 11;
     }
     data_bytes_before = (plan.data_last_before + 1 - plan.data_first) * GPT_SECTOR;
@@ -232,6 +230,7 @@ int main(int argc, char **argv)
     }
     close(fd);
     sync();
-    printf("done: restart the iPad once; the %s partition then appears as /dev/disk0s1s3\n", PARTITION_NAME);
+    printf("done: restart the iPad once; the %s partition then appears as /dev/disk0s1s%u\n", PARTITION_NAME,
+           table.entries + 1);
     return 0;
 }

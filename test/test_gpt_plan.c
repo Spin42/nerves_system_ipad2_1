@@ -113,15 +113,45 @@ int main(int argc, char **argv)
     request.name = "Nerves";
     stock(aligned_last - 1);
     assert(gpt_plan_append(ph, pe, be, bh, &request, &plan) == GPT_NOT_ALIGNED);
-    /* A third partition already present is not a layout this planner extends. */
+    /* Other partitions after Data, in any number, are carried over unchanged. */
+    unsigned long long low_last = GPT_CHUNK_BIAS + 900ULL * GPT_CHUNK_SECTORS - 1;
+    for (unsigned others = 1; others <= GPT_MAX_ENTRIES - 2; ++others) {
+        stock(low_last);
+        for (unsigned i = 0; i < others; ++i)
+            entry(pe + (2 + i) * GPT_ENTRY, 3 + i, low_last + 1 + i * GPT_CHUNK_SECTORS,
+                  low_last + (i + 1) * GPT_CHUNK_SECTORS, i ? "Other" : "Linux");
+        memcpy(be, pe, sizeof(be));
+        header(ph, GPT_PRIMARY_HEADER, GPT_BACKUP_HEADER, GPT_PRIMARY_ENTRIES, 2 + others);
+        header(bh, GPT_BACKUP_HEADER, GPT_PRIMARY_HEADER, GPT_BACKUP_ENTRIES, 2 + others);
+        assert(gpt_read(ph, pe, be, bh, &table) == GPT_OK && table.entries == 2 + others);
+        if (2 + others == GPT_MAX_ENTRIES) {
+            assert(gpt_plan_append(ph, pe, be, bh, &request, &plan) == GPT_UNEXPECTED_LAYOUT);
+            break;
+        }
+        assert(gpt_plan_append(ph, pe, be, bh, &request, &plan) == GPT_OK);
+        assert(!memcmp(plan.primary_entries + 2 * GPT_ENTRY, pe + 2 * GPT_ENTRY, others * GPT_ENTRY));
+        assert(!memcmp(plan.primary_entries, pe, GPT_ENTRY + 40));
+        assert(gpt_read(plan.primary_header, plan.primary_entries, plan.backup_entries, plan.backup_header,
+                        &table) == GPT_OK);
+        assert(table.entries == 3 + others && !strcmp(table.entry[2 + others].name, "Nerves"));
+        assert(table.entry[2 + others].last == low_last && table.entry[1].last + 1 == table.entry[2 + others].first);
+    }
+    /* The partition to shrink must be the second one and be named Data. */
     stock(aligned_last);
-    entry(pe + 2 * GPT_ENTRY, 3, aligned_last + 1, aligned_last + GPT_CHUNK_SECTORS, "Linux");
+    entry(pe + GPT_ENTRY, 2, 260001, aligned_last, "Other");
+    memcpy(be, pe, sizeof(be));
+    header(ph, GPT_PRIMARY_HEADER, GPT_BACKUP_HEADER, GPT_PRIMARY_ENTRIES, 2);
+    header(bh, GPT_BACKUP_HEADER, GPT_PRIMARY_HEADER, GPT_BACKUP_ENTRIES, 2);
+    assert(gpt_plan_append(ph, pe, be, bh, &request, &plan) == GPT_UNEXPECTED_LAYOUT);
+    /* Overlapping entries are not a table to build on. */
+    stock(aligned_last);
+    entry(pe + 2 * GPT_ENTRY, 3, aligned_last - 5, aligned_last + GPT_CHUNK_SECTORS, "Linux");
     memcpy(be, pe, sizeof(be));
     header(ph, GPT_PRIMARY_HEADER, GPT_BACKUP_HEADER, GPT_PRIMARY_ENTRIES, 3);
     header(bh, GPT_BACKUP_HEADER, GPT_PRIMARY_HEADER, GPT_BACKUP_ENTRIES, 3);
-    assert(gpt_read(ph, pe, be, bh, &table) == GPT_OK && table.entries == 3);
-    assert(gpt_plan_append(ph, pe, be, bh, &request, &plan) == GPT_UNEXPECTED_LAYOUT);
-    puts("synthetic tables: plan, re-read, 2,340 single-bit rejections and request limits passed");
+    assert(gpt_plan_append(ph, pe, be, bh, &request, &plan) == GPT_BAD_ENTRIES);
+    puts("synthetic tables: plan and re-read with 0 to 9 other partitions, 2,340 single-bit rejections, "
+         "request and layout limits passed");
 
     if (argc == 2) {
         /* Order in the file: backup entries, backup header, primary header, primary entries. */
@@ -142,6 +172,22 @@ int main(int argc, char **argv)
         printf("device transaction: all four planned sectors equal the ones verified on the iPad "
                "(Data %llu..%llu -> ..%llu, new %llu..%llu)\n", plan.data_first, plan.data_last_before,
                plan.data_last_after, plan.new_first, plan.new_last);
+        /* The table as it is on that iPad now: System, Data, Linux. Add Nerves. */
+        {
+            static struct gpt_plan second;
+            request.name = "Nerves";
+            memset(request.unique_guid, 0x5a, 16);
+            assert(gpt_plan_append(pair[2][1], pair[3][1], pair[0][1], pair[1][1], &request, &second) == GPT_OK);
+            assert(second.data_last_before == plan.data_last_after && second.new_last == plan.data_last_after);
+            assert(second.new_last + 1 == plan.new_first); /* directly below Linux */
+            assert((second.new_first - GPT_CHUNK_BIAS) % GPT_CHUNK_SECTORS == 0);
+            assert(!memcmp(second.primary_entries, pair[3][1], GPT_ENTRY + 40));
+            assert(!memcmp(second.primary_entries + GPT_ENTRY + 48, pair[3][1] + GPT_ENTRY + 48, 80 + GPT_ENTRY));
+            assert(gpt_read(second.primary_header, second.primary_entries, second.backup_entries,
+                            second.backup_header, &table) == GPT_OK && table.entries == 4);
+            printf("current device table: Nerves planned at %llu..%llu, Linux entry untouched, Data ..%llu\n",
+                   second.new_first, second.new_last, second.data_last_after);
+        }
     }
     return 0;
 }

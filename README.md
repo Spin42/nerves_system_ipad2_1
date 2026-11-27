@@ -31,10 +31,12 @@ files `BOOT_ASSETS` points at.
    named `Nerves` (1 GiB by default) to the partition table iOS manages.
    A restart of iOS then publishes it as `/dev/disk0s1s3`.
 
-Step 3 changes the layout of the iPad's storage. It is refused, leaving
-storage untouched, unless every check passes: the exact disk geometry, a
-partition table holding exactly `System` and `Data`, a clean filesystem
-check, and enough free space. To choose another size, write the number of
+Step 3 changes the layout of the iPad's storage. Only Data changes: its end
+moves down and the new partition takes the released space. Any other
+partitions are left exactly as they are. The step is refused, leaving storage
+untouched, unless every check passes: the exact disk geometry, a consistent
+partition table whose second entry is `Data`, a clean filesystem check, and
+enough free space. To choose another size, write the number of
 MiB (256 to 4096, a multiple of 16) to `/var/root/.nerves-partition-mib`
 before installing. Back up the iPad first.
 

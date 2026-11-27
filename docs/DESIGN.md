@@ -78,10 +78,13 @@ the HFS+ journal), then boots.
 - iOS occasionally needs two start attempts and has once needed a forced
   restart.
 
-## Adding a partition when one already exists
+## Other partitions on the disk
 
-The planner only extends a table that holds exactly `System` and `Data`.
-That is the one layout whose result was checked against Apple's partition
-code and then verified on a device. An iPad that already has a third
-partition (the development unit has a 1 GiB `Linux` partition) is refused
-until a four-partition layout has been through the same validation.
+The planner shrinks the second partition, Data, and appends one entry for the
+released range. It does not care what else is on the disk. Two layouts have
+had their resulting LwVM header run through Apple's own LwVM validator in
+emulation: `System, Data` gaining a third partition, and `System, Data, Linux`
+gaining `Nerves` as a fourth. In both, only the partition count, the checksum,
+Data's end, the new entry and the ownership of the moved 16 MiB chunks change.
+Apple's validator does not examine chunk ownership; the flash driver's own
+parser does.

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* Plan a new GPT partition carved from the end of the iOS Data partition.
+/* Plan a new GPT partition carved from the end of the iOS Data partition,
+ * whatever other partitions the disk holds.
  * Pure computation on sector images; no I/O. Shared by the iOS tool and the
  * host tests. All multi-byte fields are little-endian, as on disk. */
 #ifndef NERVES_GPT_PLAN_H
@@ -28,16 +29,19 @@ struct gpt_entry_view {
     char name[37];                  /* ASCII rendering of the UTF-16 name */
 };
 
+/* iOS keeps at most twelve partitions in its volume map. */
+#define GPT_MAX_ENTRIES 12
+
 struct gpt_table {
     unsigned entries;
-    struct gpt_entry_view entry[4];
+    struct gpt_entry_view entry[GPT_MAX_ENTRIES];
 };
 
 enum gpt_error {
     GPT_OK = 0,
     GPT_BAD_HEADER,      /* signature, revision, size, CRC or self/alternate LBA */
     GPT_BAD_ENTRIES,     /* entry array CRC, count, order or copies differ */
-    GPT_UNEXPECTED_LAYOUT, /* not exactly System followed by Data */
+    GPT_UNEXPECTED_LAYOUT, /* the second partition is not Data, or the table is full */
     GPT_ALREADY_PRESENT, /* a partition with the requested name exists */
     GPT_BAD_REQUEST,     /* size not a positive number of chunks, or too large */
     GPT_NOT_ALIGNED,     /* the Data partition does not end on a chunk edge */
@@ -65,8 +69,9 @@ struct gpt_plan {
     unsigned char primary_header[GPT_SECTOR], primary_entries[GPT_SECTOR];
 };
 
-/* Shrink the second (Data) partition by request->sectors and append a third
- * partition in the released range. Inputs are left untouched. */
+/* Shrink the second partition, Data, by request->sectors and append one
+ * entry for the released range. Every other entry is carried over unchanged,
+ * however many there are. Inputs are left untouched. */
 enum gpt_error gpt_plan_append(const unsigned char primary_header[GPT_SECTOR],
                                const unsigned char primary_entries[GPT_SECTOR],
                                const unsigned char backup_entries[GPT_SECTOR],

@@ -96,7 +96,7 @@ enum gpt_error gpt_read(const unsigned char primary_header[GPT_SECTOR],
         return GPT_BAD_HEADER;
     count = le32(primary_header + H_COUNT);
     used = count * GPT_ENTRY;
-    if (count < 1 || count > 4 || le32(backup_header + H_COUNT) != count ||
+    if (count < 1 || count > GPT_MAX_ENTRIES || le32(backup_header + H_COUNT) != count ||
         !same(primary_header + H_FIRST, backup_header + H_FIRST, 16) ||
         !same(primary_header + 56, backup_header + 56, 16) ||
         !same(primary_entries, backup_entries, GPT_SECTOR) ||
@@ -110,9 +110,12 @@ enum gpt_error gpt_read(const unsigned char primary_header[GPT_SECTOR],
         view(e, &table->entry[i]);
         if (zero(e, 16) || table->entry[i].first > table->entry[i].last ||
             table->entry[i].first < le64(primary_header + H_FIRST) ||
-            table->entry[i].last > le64(primary_header + H_LAST) ||
-            (i && table->entry[i].first != table->entry[i - 1].last + 1))
+            table->entry[i].last > le64(primary_header + H_LAST))
             return GPT_BAD_ENTRIES;
+        /* Entries need not be in disk order, but none may overlap. */
+        for (unsigned j = 0; j < i; ++j)
+            if (table->entry[i].first <= table->entry[j].last && table->entry[j].first <= table->entry[i].last)
+                return GPT_BAD_ENTRIES;
     }
     return GPT_OK;
 }
@@ -125,24 +128,27 @@ enum gpt_error gpt_plan_append(const unsigned char primary_header[GPT_SECTOR],
 {
     struct gpt_table table;
     unsigned char *entry;
-    unsigned name_length = 0, crc;
+    unsigned name_length = 0, crc, count;
     enum gpt_error error = gpt_read(primary_header, primary_entries, backup_entries, backup_header, &table);
     if (error)
         return error;
     for (unsigned i = 0; i < table.entries; ++i)
         if (name_is(&table.entry[i], request->name))
             return GPT_ALREADY_PRESENT;
-    if (table.entries != 2 || !name_is(&table.entry[0], "System") || !name_is(&table.entry[1], "Data"))
+    /* iOS mounts the second partition as Data; that is the one to shrink. */
+    if (table.entries < 2 || table.entries == GPT_MAX_ENTRIES || !name_is(&table.entry[1], "Data"))
         return GPT_UNEXPECTED_LAYOUT;
+    count = table.entries;
     while (request->name[name_length]) {
         if (request->name[name_length] < 32 || request->name[name_length] > 126 || ++name_length > 36)
             return GPT_BAD_REQUEST;
     }
     if (!name_length || !request->sectors || request->sectors % GPT_CHUNK_SECTORS ||
-        zero(request->type_guid, 16) || zero(request->unique_guid, 16) ||
-        same(request->unique_guid, primary_entries + 16, 16) ||
-        same(request->unique_guid, primary_entries + GPT_ENTRY + 16, 16))
+        zero(request->type_guid, 16) || zero(request->unique_guid, 16))
         return GPT_BAD_REQUEST;
+    for (unsigned i = 0; i < count; ++i)
+        if (same(request->unique_guid, primary_entries + i * GPT_ENTRY + 16, 16))
+            return GPT_BAD_REQUEST;
     plan->data_first = table.entry[1].first;
     plan->data_last_before = table.entry[1].last;
     if ((plan->data_last_before + 1 - GPT_CHUNK_BIAS) % GPT_CHUNK_SECTORS)
@@ -156,7 +162,7 @@ enum gpt_error gpt_plan_append(const unsigned char primary_header[GPT_SECTOR],
 
     copy(plan->primary_entries, primary_entries, GPT_SECTOR);
     put64(plan->primary_entries + GPT_ENTRY + 40, plan->data_last_after);
-    entry = plan->primary_entries + 2 * GPT_ENTRY;
+    entry = plan->primary_entries + count * GPT_ENTRY;
     copy(entry, request->type_guid, 16);
     copy(entry + 16, request->unique_guid, 16);
     put64(entry + 32, plan->new_first);
@@ -165,12 +171,12 @@ enum gpt_error gpt_plan_append(const unsigned char primary_header[GPT_SECTOR],
     for (unsigned i = 0; i < name_length; ++i)
         entry[56 + 2 * i] = (unsigned char)request->name[i];
     copy(plan->backup_entries, plan->primary_entries, GPT_SECTOR);
-    crc = crc32(plan->primary_entries, 3 * GPT_ENTRY);
+    crc = crc32(plan->primary_entries, (count + 1) * GPT_ENTRY);
 
     copy(plan->primary_header, primary_header, GPT_SECTOR);
     copy(plan->backup_header, backup_header, GPT_SECTOR);
-    put32(plan->primary_header + H_COUNT, 3);
-    put32(plan->backup_header + H_COUNT, 3);
+    put32(plan->primary_header + H_COUNT, count + 1);
+    put32(plan->backup_header + H_COUNT, count + 1);
     put32(plan->primary_header + H_ENTRIES_CRC, crc);
     put32(plan->backup_header + H_ENTRIES_CRC, crc);
     put32(plan->primary_header + H_CRC, header_crc(plan->primary_header));
@@ -184,7 +190,7 @@ const char *gpt_error_text(enum gpt_error error)
     case GPT_OK: return "ok";
     case GPT_BAD_HEADER: return "a GPT header is not the expected one";
     case GPT_BAD_ENTRIES: return "the GPT entry arrays are inconsistent";
-    case GPT_UNEXPECTED_LAYOUT: return "the disk does not hold exactly System and Data";
+    case GPT_UNEXPECTED_LAYOUT: return "the second partition is not Data, or the table is full";
     case GPT_ALREADY_PRESENT: return "a partition with that name already exists";
     case GPT_BAD_REQUEST: return "the requested partition is not valid for this disk";
     case GPT_NOT_ALIGNED: return "the Data partition does not end on a 16 MiB chunk edge";
