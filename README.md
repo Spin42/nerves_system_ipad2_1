@@ -15,7 +15,7 @@ Early. What exists today:
 | --- | --- |
 | iOS package (`scripts/build-ios-package`) | Builds. Not yet installed on a device. |
 | Home-screen app and root helper | Same code path as a launcher that has started Linux unattended on this iPad many times; rebranded, not yet run in this form. |
-| Partition tool (`nerves-partition`) | Planner tested on the host, including a byte-exact replay of a partition-table change that was written and verified on this iPad. `status` and `plan` run on the iPad and read its table correctly; `ensure` has not been run. |
+| Partition tool (`nerves-partition`) | Run on the development iPad: it shrank Data by 1 GiB and added `Nerves` as a fourth partition beside an existing `Linux` one. iOS restarted cleanly, Data checked clean, and the other partitions were untouched. The package's install script, which calls the same tool, has not been run. |
 | Kernel, flash driver, Nerves firmware, A/B slots | Not in this repository yet. See [docs/DESIGN.md](docs/DESIGN.md). |
 
 Until the Nerves kernel exists, the package is built around whatever K93 boot

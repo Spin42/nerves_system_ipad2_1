@@ -88,3 +88,6 @@ gaining `Nerves` as a fourth. In both, only the partition count, the checksum,
 Data's end, the new entry and the ownership of the moved 16 MiB chunks change.
 Apple's validator does not examine chunk ownership; the flash driver's own
 parser does.
+The second of these has also been applied to a device: the header iOS wrote
+was byte-identical to the validated one apart from the generated partition
+GUID.
