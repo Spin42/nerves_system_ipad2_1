@@ -1,0 +1,18 @@
+#!/bin/sh
+# Run by erlinit before the Erlang VM starts.
+
+# Loading the crypto NIF calls getrandom(2), which blocks the BEAM until the
+# kernel has entropy. This SoC has no hardware generator, so rngd feeds the
+# kernel from CPU timing jitter.
+/usr/sbin/rngd
+
+# The kernel's USB gadget has a serial function next to the network one, and
+# hosts probe it. Data left unread there stalls the gadget's receive path and
+# the network with it, so the port is drained. It is reopened after every
+# hangup, which the kernel issues when the host re-enumerates.
+(
+    while :; do
+        cat /dev/ttyGS0 > /dev/null 2>&1
+        sleep 1
+    done
+) &

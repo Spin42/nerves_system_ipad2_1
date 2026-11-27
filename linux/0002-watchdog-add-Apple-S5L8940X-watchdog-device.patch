@@ -1,0 +1,110 @@
+Subject: [PATCH 2/2] watchdog: add Apple S5L8940X watchdog device
+
+Registers a watchdog device on the block whose counter is the system
+clocksource. A ping moves the bite compare; the counter is never written.
+---
+diff --git a/drivers/watchdog/Makefile b/drivers/watchdog/Makefile
+--- a/drivers/watchdog/Makefile
++++ b/drivers/watchdog/Makefile
+@@ -238,3 +238,4 @@
+ obj-$(CONFIG_RAVE_SP_WATCHDOG) += rave-sp-wdt.o
+ obj-$(CONFIG_STPMIC1_WATCHDOG) += stpmic1_wdt.o
+ obj-$(CONFIG_SL28CPLD_WATCHDOG) += sl28cpld_wdt.o
++obj-$(CONFIG_ARCH_APPLE_S5L) += s5l8940x_wdt.o
+diff --git a/drivers/watchdog/s5l8940x_wdt.c b/drivers/watchdog/s5l8940x_wdt.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/watchdog/s5l8940x_wdt.c
+@@ -0,0 +1,92 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Watchdog device on the Apple S5L8940X watchdog block.
++ *
++ * The block's 24 MHz counter is the system clocksource, so it is never
++ * written here. A ping moves the bite compare ahead of the counter instead.
++ * The counter wraps every 178.9 s, which bounds the timeout.
++ */
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/kernel.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/watchdog.h>
++
++#define WDT_CUR_TIME		0x00
++#define WDT_BITE_TIME		0x04
++#define WDT_CTRL		0x0c
++#define WDT_CTRL_RESET_EN	BIT(2)
++#define WDT_HZ			24000000U
++
++static void __iomem *wdt_base;
++
++static int s5l_wdt_ping(struct watchdog_device *wdd)
++{
++	writel(readl(wdt_base + WDT_CUR_TIME) + wdd->timeout * WDT_HZ,
++	       wdt_base + WDT_BITE_TIME);
++	return 0;
++}
++
++static int s5l_wdt_start(struct watchdog_device *wdd)
++{
++	s5l_wdt_ping(wdd);
++	writel(WDT_CTRL_RESET_EN, wdt_base + WDT_CTRL);
++	return 0;
++}
++
++static int s5l_wdt_stop(struct watchdog_device *wdd)
++{
++	writel(0, wdt_base + WDT_CTRL);
++	return 0;
++}
++
++static int s5l_wdt_set_timeout(struct watchdog_device *wdd, unsigned int timeout)
++{
++	wdd->timeout = timeout;
++	if (watchdog_active(wdd))
++		s5l_wdt_ping(wdd);
++	return 0;
++}
++
++static const struct watchdog_info s5l_wdt_info = {
++	.options = WDIOF_SETTIMEOUT | WDIOF_KEEPALIVEPING | WDIOF_MAGICCLOSE,
++	.identity = "Apple S5L8940X watchdog",
++};
++
++static const struct watchdog_ops s5l_wdt_ops = {
++	.owner = THIS_MODULE,
++	.start = s5l_wdt_start,
++	.stop = s5l_wdt_stop,
++	.ping = s5l_wdt_ping,
++	.set_timeout = s5l_wdt_set_timeout,
++};
++
++static struct watchdog_device s5l_wdt = {
++	.info = &s5l_wdt_info,
++	.ops = &s5l_wdt_ops,
++	.timeout = 60,
++	.min_timeout = 1,
++	.max_timeout = 170,
++};
++
++static int __init s5l_wdt_init(void)
++{
++	struct device_node *np;
++	int rc;
++
++	np = of_find_compatible_node(NULL, NULL, "apple,s5l8940x-wdt-timer");
++	if (!np)
++		return 0;
++	wdt_base = of_iomap(np, 0);
++	of_node_put(np);
++	if (!wdt_base)
++		return -ENOMEM;
++	rc = watchdog_register_device(&s5l_wdt);
++	if (rc) {
++		iounmap(wdt_base);
++		pr_err("s5l8940x-wdt: registration failed: %d\n", rc);
++	}
++	return rc;
++}
++device_initcall(s5l_wdt_init);

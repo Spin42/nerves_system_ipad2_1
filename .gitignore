@@ -4,3 +4,5 @@ _build/
 deps/
 .nerves/
 *.fw
+*.log
+*.tar.gz
