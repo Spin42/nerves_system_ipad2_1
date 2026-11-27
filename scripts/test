@@ -8,3 +8,33 @@ trap 'rm -rf "$out"' EXIT
 cc -std=gnu11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
     "$root/test/test_gpt_plan.c" "$root/ios/partition/gpt_plan.c" -o "$out/test_gpt_plan"
 "$out/test_gpt_plan" ${GPT_FIXTURE:+"$GPT_FIXTURE"}
+cc -std=gnu11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+    "$root/test/test_uboot_env.c" "$root/ios/serial/uboot_env.c" -o "$out/test_uboot_env"
+"$out/test_uboot_env"
+# The editor's output must be an environment that fwup's own reader accepts.
+if command -v fwup >/dev/null && fwup --version >/dev/null 2>&1; then
+    cat > "$out/env.conf" <<'CONF'
+uboot-environment uboot-env {
+    block-offset = 2048
+    block-count = 256
+}
+task complete {
+    on-init {
+        uboot_clearenv(uboot-env)
+        uboot_setenv(uboot-env, "nerves_fw_active", "a")
+    }
+}
+task check {
+    require-uboot-variable(uboot-env, "nerves_serial_number", "ABC123456789")
+    require-uboot-variable(uboot-env, "nerves_fw_active", "a")
+    on-init { info("fwup reads the edited environment") }
+}
+CONF
+    fwup -c -f "$out/env.conf" -o "$out/env.fw"
+    fwup -a -d "$out/disk.img" -i "$out/env.fw" -t complete -q
+    dd if="$out/disk.img" of="$out/env.bin" bs=512 skip=2048 count=256 status=none
+    "$out/test_uboot_env" "$out/env.bin"
+    dd if="$out/env.bin" of="$out/disk.img" bs=512 seek=2048 conv=notrunc status=none
+    fwup -a -d "$out/disk.img" -i "$out/env.fw" -t check -q
+    echo "uboot_env: fwup accepts the edited environment"
+fi

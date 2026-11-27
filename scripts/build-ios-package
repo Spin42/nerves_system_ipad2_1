@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the iOS package that installs the Nerves launcher on an iPad2,1
 # running iOS 9.3.5 (13G36): the home-screen app, its root helper, the
-# partition tool and the boot files. Nothing is installed or booted here.
+# partition and serial-number tools and the boot files. Nothing is installed or booted here.
 #
 # Inputs (environment, or the same names in ./local.conf):
 #   BOOT_ASSETS  directory with kernelcache, ramdisk, devicetree, iBEC.upgrade
@@ -46,9 +46,11 @@ stub libSystem /usr/lib/libSystem.B.dylib _waitpid _fork _execve __exit _fopen _
 stub libobjc /usr/lib/libobjc.A.dylib _objc_msgSend _objc_msgSend_stret _objc_getClass __objc_empty_cache \
     __objc_empty_vtable 'OBJC_CLASS_$_NSObject' 'OBJC_METACLASS_$_NSObject' '_OBJC_CLASS_$_NSObject' '_OBJC_METACLASS_$_NSObject'
 stub UIKit /System/Library/Frameworks/UIKit.framework/UIKit _UIApplicationMain
-stub IOKit /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit _IOPMSchedulePowerEvent
+stub IOKit /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit _IOPMSchedulePowerEvent \
+    _IOServiceMatching _IOServiceGetMatchingService _IORegistryEntryCreateCFProperty _IOObjectRelease
 stub CoreFoundation /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation \
-    _CFDateCreate _CFAbsoluteTimeGetCurrent _CFStringCreateWithCString
+    _CFDateCreate _CFAbsoluteTimeGetCurrent _CFStringCreateWithCString _CFGetTypeID _CFStringGetTypeID \
+    _CFStringGetCString _CFRelease
 
 # Boot files, and the hashes the helper checks before every start.
 for name in kernelcache ramdisk devicetree; do cp "$BOOT_ASSETS/$name" "$pkg/$name"; done
@@ -64,7 +66,7 @@ cp "$BOOT_ASSETS/iBEC.upgrade" "$KLOADER" "$pkg/usr/local/nerves-ipad2/"
 
 build() { # name source libraries...
     local name=$1 source=$2; shift 2
-    "${cc[@]}" -I"$b" -Iios/partition -c "$source" -o "$b/$name.o"
+    "${cc[@]}" -I"$b" -Iios/partition -Iios/serial -c "$source" -o "$b/$name.o"
 }
 build Nerves ios/app/Nerves.m
 link -pie -e _main "$b/Nerves.o" "$b/stubs/libSystem.dylib" "$b/stubs/libobjc.dylib" "$b/stubs/UIKit.dylib" -o "$b/Nerves" 
@@ -73,7 +75,11 @@ link -pie -e _main "$b/helper.o" "$b/stubs/libSystem.dylib" "$b/stubs/IOKit.dyli
 build partition ios/partition/nerves-partition.c
 build gpt_plan ios/partition/gpt_plan.c
 link -pie -e _main "$b/partition.o" "$b/gpt_plan.o" "$b/stubs/libSystem.dylib" -o "$b/nerves-partition"
-for binary in Nerves helper nerves-partition; do "$LDID" -S "$b/$binary"; done
+build serial ios/serial/nerves-serial.c
+build uboot_env ios/serial/uboot_env.c
+link -pie -e _main "$b/serial.o" "$b/uboot_env.o" "$b/gpt_plan.o" "$b/stubs/libSystem.dylib" "$b/stubs/IOKit.dylib" \
+    "$b/stubs/CoreFoundation.dylib" -o "$b/nerves-serial"
+for binary in Nerves helper nerves-partition nerves-serial; do "$LDID" -S "$b/$binary"; done
 
 # Icons: the unmodified (white) Nerves logo on a plain dark background.
 python3 - "$b" <<'PY'
@@ -101,7 +107,7 @@ cp "$b/Icon-76.png" "$b/Icon-76@2x.png" "$b/logo.png" "$app/"
 cp ios/assets/LicenseRef-Nerves-Logo.txt "$app/"
 cp LICENSE "$app/COPYING"
 cp "$b/helper" "$pkg/usr/libexec/nerves-ipad2-helper"
-cp "$b/nerves-partition" "$pkg/usr/local/nerves-ipad2/nerves-partition"
+cp "$b/nerves-partition" "$b/nerves-serial" "$pkg/usr/local/nerves-ipad2/"
 
 cat > "$pkg/DEBIAN/control" <<CONTROL
 Package: local.nerves.ipad2
@@ -153,7 +159,7 @@ su -c /usr/bin/uicache mobile || true
 exit 0
 POSTINST
 chmod 755 "$pkg/DEBIAN/preinst" "$pkg/DEBIAN/postinst" "$app/Nerves" "$pkg/usr/local/nerves-ipad2/kloader" \
-    "$pkg/usr/local/nerves-ipad2/nerves-partition"
+    "$pkg/usr/local/nerves-ipad2/nerves-partition" "$pkg/usr/local/nerves-ipad2/nerves-serial"
 chmod 4755 "$pkg/usr/libexec/nerves-ipad2-helper"
 deb="$b/nerves-ipad2_${version}_iphoneos-arm.deb"
 dpkg-deb --root-owner-group -Zgzip -b "$pkg" "$deb" >/dev/null

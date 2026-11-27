@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Root helper of the Nerves launcher for iPad2,1 on iOS 9.3.5 (13G36).
  *   check  verify the device and the installed boot files
- *   boot   verify, schedule wakes and hand over to kloader
+ *   boot   verify, schedule wakes, provision the serial number and hand
+ *          over to kloader
  * Installed setuid root; accepts nothing else. */
 typedef __SIZE_TYPE__ size_t;
 typedef unsigned int uint32_t;
@@ -22,6 +23,7 @@ extern int open(const char *,int,...);
 extern int dup2(int,int);
 extern int close(int);
 extern int fork(void);
+extern int waitpid(int,int *,int);
 extern int setsid(void);
 extern void (*signal(int,void (*)(int)))(int);
 extern void sync(void);
@@ -53,7 +55,7 @@ static int verify(void){
 static int schedule_wakes(void){
     static const unsigned char after[]={12,18,25,35,50,70,100,140};
     void *type=CFStringCreateWithCString(0,"wake",0x08000100);
-    void *id=CFStringCreateWithCString(0,"local.ipad2.buildroot",0x08000100);
+    void *id=CFStringCreateWithCString(0,"local.nerves.ipad2",0x08000100);
     double now=CFAbsoluteTimeGetCurrent();
     int scheduled=0;
     if(!type||!id)return 0;
@@ -74,9 +76,14 @@ int main(int argc,char **argv){
     int log=open("/var/log/nerves-ipad2.log",0x0001|0x0008|0x0200,0600);
     int input=open("/dev/null",0);if(log<0||input<0)_exit(68);
     dup2(input,0);dup2(log,1);dup2(log,2);if(input>2)close(input);if(log>2)close(log);
+    char *env[]={"PATH=/usr/bin:/bin:/usr/sbin:/sbin",0};
     puts(schedule_wakes()?"Wake timers scheduled.":"No wake timer scheduled; press Home after the screen goes dark.");
+    /* The firmware learns the iPad's serial number from its environment. */
+    char *serial[]={"/usr/local/nerves-ipad2/nerves-serial",0};
+    int tool=fork();
+    if(!tool){execve(serial[0],serial,env);_exit(127);}
+    if(tool>0){int status;waitpid(tool,&status,0);}
     sync();sync();
     char *args[]={"/usr/local/nerves-ipad2/kloader","/usr/local/nerves-ipad2/iBEC.upgrade",0};
-    char *env[]={"PATH=/usr/bin:/bin:/usr/sbin:/sbin",0};
     execve(args[0],args,env);_exit(69);
 }
