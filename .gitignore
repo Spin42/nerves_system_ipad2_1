@@ -7,3 +7,4 @@ deps/
 *.log
 *.tar.gz
 __pycache__/
+doc/
