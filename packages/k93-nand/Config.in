@@ -1,0 +1,7 @@
+config BR2_PACKAGE_K93_NAND
+	bool "k93-nand"
+	depends on BR2_LINUX_KERNEL
+	help
+	  Block driver for the internal PPN flash of the iPad2,1 (K93AP),
+	  through Apple's VFL, FTL and LwVM formats, with the modules and
+	  tools that take the controller over from iBoot.

@@ -6,3 +6,4 @@ deps/
 *.fw
 *.log
 *.tar.gz
+__pycache__/

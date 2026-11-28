@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# PID 1 of the initramfs. iBEC has started this slot's kernel; this script
+# takes the flash controller over from iBoot, attaches the Nerves disk and
+# hands over to the root filesystem of the active slot.
+. /common.sh
+early_mounts
+
+drain_serial
+usb_reconnect
+
+/usr/lib/k93-nand/k93-prepare "$modules" || recovery 'The flash controller could not be prepared.'
+/usr/lib/k93-nand/load-module-once "$modules/k93_linux_nand.ko" "$driver_options" ||
+    recovery 'The flash driver did not start.'
+wait_for "$disk" 50 || recovery 'The Nerves disk did not appear.'
+
+# The launcher on iOS chose the slot and started its kernel; the firmware
+# environment names it.
+slot=$(fw_printenv -n nerves_fw_active 2>/dev/null) || slot=
+case "$slot" in
+a) root=${disk}1 ;;
+b) root=${disk}2 ;;
+*) recovery 'The firmware environment names no active slot.' ;;
+esac
+
+# ipad2_deadman=N in the firmware environment restarts the machine N seconds
+# from now whatever happens next: a way back to iOS from a trial that may end
+# up unreachable. It applies to every start until the variable is removed.
+# Killing its "sleep N" process cancels it for this start.
+deadman=$(fw_printenv -n ipad2_deadman 2>/dev/null) || deadman=
+case "$deadman" in
+'' | *[!0-9]*) deadman= ;;
+*) ( exec 3> /proc/sysrq-trigger; sleep "$deadman" && echo b >&3 ) & ;;
+esac
+
+wait_for "$root" 50 || recovery "Slot $slot has no root partition."
+mount -t squashfs -o ro "$root" /mnt || recovery "The root filesystem of slot $slot did not mount."
+[ -x /mnt/sbin/init ] || recovery "The root filesystem of slot $slot has no init."
+
+# The root filesystem's pre-run script takes over draining the serial port.
+hand_over_serial
+umount /run /sys
+if [ -n "$deadman" ]; then umount -l /proc; else umount /proc; fi
+mount -o move /dev /mnt/dev
+exec switch_root -c /dev/console /mnt /sbin/init

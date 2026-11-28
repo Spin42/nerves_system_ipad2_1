@@ -15,7 +15,7 @@ diff --git a/drivers/watchdog/s5l8940x_wdt.c b/drivers/watchdog/s5l8940x_wdt.c
 new file mode 100644
 --- /dev/null
 +++ b/drivers/watchdog/s5l8940x_wdt.c
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,101 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Watchdog device on the Apple S5L8940X watchdog block.
@@ -100,6 +100,15 @@ new file mode 100644
 +	of_node_put(np);
 +	if (!wdt_base)
 +		return -ENOMEM;
++	/*
++	 * A restart arms the bite, and so does a previous kernel's user. When
++	 * this kernel was started by kexec the bite is still pending: report
++	 * the watchdog as running so the core pings it until it is opened.
++	 */
++	if (readl(wdt_base + WDT_CTRL) & WDT_CTRL_RESET_EN) {
++		s5l_wdt_ping(&s5l_wdt);
++		set_bit(WDOG_HW_RUNNING, &s5l_wdt.status);
++	}
 +	rc = watchdog_register_device(&s5l_wdt);
 +	if (rc) {
 +		iounmap(wdt_base);

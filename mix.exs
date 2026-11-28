@@ -109,6 +109,12 @@ defmodule NervesSystemIpad2.MixProject do
       "nerves_defconfig",
       "post-build.sh",
       "post-createfs.sh",
+      "busybox.fragment",
+      "dts",
+      "boot",
+      "initramfs",
+      "linux",
+      "packages",
       "README.md",
       "VERSION"
     ]

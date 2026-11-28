@@ -1,1 +1,6 @@
-# Project-specific Buildroot packages go here.
+# Project-specific Buildroot packages.
+menu "iPad 2 packages"
+
+source "$NERVES_DEFCONFIG_DIR/packages/k93-nand/Config.in"
+
+endmenu
