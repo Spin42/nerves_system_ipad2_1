@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Install Nerves on an iPad2,1 from this computer, over SSH to its jailbroken
-# iOS 9.3.5. Safe to run again: each step is skipped when already done.
+# Install Nerves on a jailbroken iPad2,1 from this computer, over SSH to its
+# iOS 9.3.5. Run scripts/prepare first. Safe to run again: each step is
+# skipped when already done.
 #
-#   scripts/install [--firmware FILE.fw] [--force-firmware] root@IPAD-ADDRESS
+#   scripts/install [--package FILE.deb] [--firmware FILE.fw] [--force-firmware]
+#                   [--yes] root@IPAD-ADDRESS
 #
 #   1. installs the launcher package, which makes room for Nerves by
 #      shrinking the Data partition once (restart the iPad when it asks)
@@ -11,28 +13,45 @@
 #
 # Afterwards firmware is updated from Nerves itself (mix upload); this
 # script is only needed again to start over (--force-firmware erases the
-# Nerves disk's firmware and application data).
+# Nerves disk's firmware and application data). --yes skips the question
+# that asks you to accept the risks.
 #
 # IPAD_SSH replaces the ssh command, for example to add a key or options:
 #   IPAD_SSH="ssh -i ~/.ssh/ipad -p 2222" scripts/install root@192.168.1.20
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-firmware=$root/example/_build/ipad2_dev/nerves/images/example.fw
+firmware=$root/example/_build/ipad2_1_dev/nerves/images/example.fw
+deb=
 force=no
+accepted=no
+usage() {
+    echo "usage: scripts/install [--package FILE.deb] [--firmware FILE.fw] [--force-firmware] [--yes] root@IPAD-ADDRESS" >&2
+    exit 2
+}
 while [ $# -gt 1 ]; do
     case "$1" in
+    --package) deb=$2; shift 2 ;;
     --firmware) firmware=$2; shift 2 ;;
     --force-firmware) force=yes; shift ;;
-    *) echo "usage: scripts/install [--firmware FILE.fw] [--force-firmware] root@IPAD-ADDRESS" >&2; exit 2 ;;
+    --yes) accepted=yes; shift ;;
+    *) usage ;;
     esac
 done
-[ $# -eq 1 ] || { echo "usage: scripts/install [--firmware FILE.fw] [--force-firmware] root@IPAD-ADDRESS" >&2; exit 2; }
+[ $# -eq 1 ] || usage
 target=$1
 # shellcheck disable=SC2206
 ssh=(${IPAD_SSH:-ssh} "$target")
-deb=$(ls -t "$root"/build/ios/nerves-ipad2_*_iphoneos-arm.deb 2>/dev/null | head -n 1)
-[ -n "$deb" ] || { echo "no package in build/ios: run scripts/build-ios-package first" >&2; exit 1; }
+[ -n "$deb" ] || deb=$(ls -t "$root"/build/ipad/nerves-ipad2_1-*.deb 2>/dev/null | head -n 1)
+[ -n "$deb" ] && [ -s "$deb" ] || { echo "no launcher package: run scripts/prepare first" >&2; exit 1; }
 [ -s "$firmware" ] || { echo "no firmware at $firmware: build it (mix firmware) or pass --firmware" >&2; exit 1; }
+
+if [ "$accepted" = no ]; then
+    cat "$root/scripts/notice.txt"
+    [ -t 0 ] || { echo "run again with --yes to accept this" >&2; exit 1; }
+    printf 'Type "yes" to accept and continue: '
+    read -r answer
+    [ "$answer" = yes ] || { echo "nothing was changed" >&2; exit 1; }
+fi
 command -v fwup >/dev/null || { echo "fwup is needed on this computer" >&2; exit 1; }
 tool=/usr/local/nerves-ipad2/nerves-partition
 helper=/usr/libexec/nerves-ipad2-helper
