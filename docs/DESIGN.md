@@ -18,8 +18,8 @@ is started from a running, jailbroken iOS:
 3. **kloader** puts iOS to sleep and, on wake, starts **iBEC**, Apple's
    second-stage loader from iOS 8.4.1, with signature checks removed and one
    change of behaviour: instead of iOS, it loads `/kernelcache`, `/ramdisk`
-   and `/devicetree` from the System volume (`ios/bootchain`,
-   `scripts/build-bootchain`).
+   and `/devicetree` from the System volume (`ios/bootchain`; see
+   [Apple's files](#apples-files)).
 4. `/kernelcache` is an img3 container whose payload is a Mach-O with one
    segment: **the bundle**, loaded at 0x80000000. The bundle starts with a
    small trampoline (`boot/loader`) that copies the initramfs to its place
@@ -81,7 +81,7 @@ partition named `Nerves` to the partition table that iOS manages
 
 The payload needs no further processing: the helper checks its hash and puts
 it into an img3 container built from a template that
-`scripts/build-ios-package` derives from the IPSW's own kernel image.
+the prepare step derives from the IPSW's own kernel image.
 
 ### The firmware environment
 
@@ -236,9 +236,42 @@ repeated forced restarts during writes without loss of acknowledged data.
 Not checked: any other iPad, a real power cut during a write, long-term
 wear, and everything listed as untested in the README.
 
+## Apple's files
+
+`scripts/prepare` (or `mix ipad2.prepare`) builds the iOS package on the
+user's computer, from two inputs it fetches from their original sources and
+checks against pinned hashes:
+
+- **The iPad2,1 iOS 8.4.1 restore image**, from Apple's download server,
+  checked against Apple's SHA-1. `ios/bootchain/derive.py` takes iBEC and
+  the device tree out of it and decrypts them with the published firmware
+  keys of that build, turns off iBEC's signature checks (the same eight
+  bytes that iBoot32Patcher writes into this image), applies
+  `patch-ibec-upgrade.py`, and builds the ramdisk, device tree and kernel
+  container template that iBEC needs.
+- **kloader**, from a fixed revision of Legacy-iOS-Kit, checked against its
+  SHA-256. kloader carries no licence, so it is fetched rather than shipped.
+
+Every input being pinned, the derived files are the same for everyone:
+`ios/bootchain/expected.txt` lists their sizes and hashes, `derive.py`
+refuses anything else, and the helper checks the installed files against the
+same list before each start.
+
+With `--from-cascadia DIR`, the patched iBEC, the device tree and the IPSW
+come from a Project Cascadia checkout that ran `./cascadia k93 firmware`; the
+result is checked against the same list and is identical.
+
+The package also carries the launcher's three iOS programs. Building them
+needs Apple's `ld64` linker (on Linux, cctools-port), so `ios/prebuilt`
+holds them built; `scripts/build-ios-programs` rebuilds them reproducibly,
+and `ios/prebuilt/SOURCES` records the digest of the sources they come from,
+which `scripts/test` compares. `scripts/make-package.py` writes the `.deb`
+without dpkg, with fixed timestamps, so the same inputs give the same
+package.
+
 ## Provenance
 
-Files derived from [Project Cascadia](https://github.com/Project-Cascadia)'s
+Files derived from [Project Cascadia](https://github.com/rzxvx/Project-Cascadia)'s
 `devices/a5` tree, GPL-2.0:
 
 - `linux/0001-…patch`: the kernel's Apple A5 platform code and drivers
@@ -250,6 +283,6 @@ Files derived from [Project Cascadia](https://github.com/Project-Cascadia)'s
 Written for this project: everything else, including the flash driver, the
 watchdog driver, the initramfs, the iOS programs and the firmware layout.
 
-No file in this repository contains Apple's code. `scripts/build-bootchain`
-derives iBEC and the device tree from an IPSW that the user downloads from
-Apple, using the published firmware keys for that build.
+No file in this repository contains Apple's code or kloader. The prepare
+step derives Apple's files on the user's computer; see
+[Apple's files](#apples-files).

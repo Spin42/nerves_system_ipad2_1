@@ -1,32 +1,35 @@
-# nerves_system_ipad2
+# nerves_system_ipad2_1
 
-A [Nerves](https://nerves-project.org) system for the first-generation Wi-Fi
-iPad 2. Nerves runs from the iPad's internal flash, next to iOS, and is
-started from an icon on the iOS home screen.
+> **Experimental, under development.** This writes to the iPad's internal
+> flash with a driver that was reverse engineered, on a partition taken from
+> the iOS Data volume. It may lose data or leave the iPad needing a restore.
+> It is provided as is, without any warranty (see [LICENSE](LICENSE),
+> sections 11 and 12), and its authors are not responsible for what you do
+> with it or for what happens to your device or data. Back the iPad up first,
+> and use one you can afford to restore.
 
-**This is experimental.** It writes to the iPad's flash with a driver that
-was reverse engineered, on a partition taken from the iOS Data volume. Use an
-iPad you can afford to restore, and back it up first.
+A [Nerves](https://nerves-project.org) system for the first-generation
+**Wi-Fi iPad 2, model identifier iPad2,1**. Nerves runs from the iPad's
+internal flash, next to iOS, and is started from an icon on the iOS home
+screen.
 
 ## Supported device
 
-Exactly one configuration, checked by every tool before it does anything:
-
 | | |
 |---|---|
-| Model | iPad2,1 (K93AP), Wi-Fi only, 16 GB |
-| iOS | 9.3.5 (13G36), jailbroken, with OpenSSH |
+| Model identifier | iPad2,1 (board K93AP): iPad 2, Wi-Fi only |
+| Tested on | one MC769E/A (16 GB) |
+| Internal flash | the PPN package whose controller firmware is `020076P`; the flash driver refuses any other |
+| iOS | 9.3.5 (13G36), **already jailbroken**, with OpenSSH |
 | Computer | Linux, with a USB cable to the iPad |
 
-Other iPad 2 variants (iPad2,2, iPad2,3, iPad2,4) are not supported.
+**The iPad must already be jailbroken**, with root SSH access to iOS. How to
+jailbreak it is outside the scope of this project.
 
-Nothing is tied to one particular iPad: the tools find the Nerves partition
-by name, wherever it is, and take the disk's size from the device. Two
-limits remain. The flash driver knows one flash package (Apple's PPN
-controller firmware `020076P`, as found in the 16 GB model that was tested)
-and refuses any other; and all of this has run on a single iPad so far.
-[docs/DESIGN.md](docs/DESIGN.md#what-is-and-is-not-specific-to-one-ipad) has
-the list.
+Other iPad 2 models (iPad2,2, iPad2,3, iPad2,4) are not supported. Even an
+iPad2,1 may not work: Apple fitted flash from several manufacturers, and the
+flash driver knows only the package of the tested iPad. On any other package
+it stops without writing, and the iPad returns to iOS.
 
 ## How it works
 
@@ -54,66 +57,81 @@ changes the kernel too. [docs/DESIGN.md](docs/DESIGN.md) has the details.
 
 ## What you need
 
-On the computer:
+On the computer: Elixir with the usual
+[Nerves prerequisites](https://hexdocs.pm/nerves/installation.html)
+(including `fwup`), and `python3`, `openssl`, `curl` and `ssh`.
 
-- Elixir and the usual [Nerves prerequisites](https://hexdocs.pm/nerves/installation.html),
-  including `fwup`
-- `clang`, `python3` with Pillow, `openssl`, `dpkg-deb`, `rsvg-convert`
-- an `ld64` for `arm-apple-darwin` ([cctools-port](https://github.com/tpoechtrager/cctools-port))
-  and [`ldid`](https://github.com/ProcursusTeam/ldid), to link and sign the
-  three small iOS programs
+Two files that this repository may not contain are fetched by the prepare
+step, from their original sources, and checked against pinned hashes:
 
-Three downloads that this repository may not contain:
-
-| File | Why | Where |
+| File | What for | From |
 |---|---|---|
-| `iPad2,1_8.4.1_12H321_Restore.ipsw` | Apple's loader iBEC and device tree come out of it | Apple, for example through [ipsw.me](https://ipsw.me) |
-| [iBoot32Patcher](https://github.com/iH8sn0w/iBoot32Patcher) | removes iBEC's signature checks | build it from source |
-| `kloader` | starts iBEC from iOS | `resources/kloader` in [Legacy-iOS-Kit](https://github.com/LukeZGD/Legacy-iOS-Kit); the build pins its SHA-256 |
+| `iPad2,1_8.4.1_12H321_Restore.ipsw` (1.4 GB) | Apple's loader iBEC and the device tree come out of it | Apple's own download server |
+| `kloader` | starts iBEC from iOS | a fixed revision of [Legacy-iOS-Kit](https://github.com/LukeZGD/Legacy-iOS-Kit) |
 
-The package you build contains Apple's code and kloader. **Do not
-redistribute it**; everyone builds their own.
+The package that the prepare step builds contains Apple's code and kloader.
+**Do not redistribute it**; everyone prepares their own.
 
-## Build
+## Getting started
+
+The [example](example) directory is a firmware project that uses this
+system. In your own project, add the system as a dependency for the
+`ipad2_1` target, the same way.
 
 ```sh
-# 1. The Nerves system and a firmware (the first build compiles a kernel
-#    and takes a while)
 cd example
+export MIX_TARGET=ipad2_1
 mix deps.get
-MIX_TARGET=ipad2 mix firmware
-cd ..
 
-# 2. Tell the scripts where the downloads and tools are
-cp local.conf.example local.conf
-$EDITOR local.conf
+# 1. Build the firmware (the first build compiles a kernel and takes a while)
+mix firmware
 
-# 3. Apple's boot files, from your IPSW (once)
-scripts/build-bootchain
+# 2. Prepare the iOS launcher package (downloads the IPSW and kloader once)
+mix ipad2.prepare --yes
 
-# 4. The iOS package
-scripts/build-ios-package
+# 3. Install the launcher and the firmware on the iPad
+mix ipad2.install root@IPAD-ADDRESS
 ```
 
-The example firmware accepts the SSH keys in `~/.ssh/id_*.pub`.
+Step 3 shows the warning at the top of this page and asks you to accept it.
+Its first run installs the launcher package, which shrinks the iOS Data
+partition by 1 GiB and adds a partition named `Nerves`. iOS only shows a new
+partition after a restart, so it asks you to **restart the iPad and run the
+same command again**; the second run writes the firmware and checks it by
+reading it back. The Data volume is checked before it is shrunk and needs at
+least 1.5 GiB free; partitions other than Data are left as they are.
 
-## Install
-
-With the iPad on your network and its address known:
+The same steps without Mix, from this repository:
 
 ```sh
-scripts/install root@IPAD-ADDRESS
+scripts/prepare --yes
+scripts/install --firmware path/to/firmware.fw root@IPAD-ADDRESS
 ```
 
-The first run installs the launcher package, which shrinks the iOS Data
-partition by 1 GiB and adds a partition named `Nerves`. iOS only shows a new
-partition after a restart, so the script asks you to **restart the iPad and
-run the same command again**. The second run writes the firmware and checks
-it by reading it back.
+Options of `prepare`: `--ipsw FILE` to use an IPSW you already have,
+`--from-cascadia DIR` (below). Options of `install`: `--force-firmware` to
+start over, `--yes` to accept the warning without being asked, and the
+environment variable `IPAD_SSH` to change the `ssh` command
+(`IPAD_SSH="ssh -i ~/.ssh/ipad" mix ipad2.install root@…`).
 
-The Data volume is checked before it is shrunk, and needs at least 1.5 GiB
-free. Partitions other than Data are left as they are. `IPAD_SSH` replaces the `ssh` command if you need options
-(`IPAD_SSH="ssh -i ~/.ssh/ipad" scripts/install root@…`).
+### With Project Cascadia
+
+[Project Cascadia](https://github.com/rzxvx/Project-Cascadia), the Linux port
+this work builds on, can prepare the same Apple files. If you already use it
+for the iPad 2:
+
+```sh
+cd ~/src/Project-Cascadia
+./cascadia k93 firmware          # downloads the IPSW and builds the boot chain
+cd -
+mix ipad2.prepare --from-cascadia ~/src/Project-Cascadia --yes
+```
+
+The prepare step then takes Cascadia's patched iBEC, device tree, IPSW and,
+if Cascadia has fetched it, kloader, and checks them against the same pinned
+hashes; the resulting package is identical. Installing this package replaces
+the `/ramdisk` and `/devicetree` that Cascadia's own iPad 2 boot setup puts
+on the System volume.
 
 ## Use
 
@@ -133,8 +151,7 @@ free. Partitions other than Data are left as they are. `IPAD_SSH` replaces the `
 To update the firmware, build it and upload it as usual:
 
 ```sh
-cd example
-MIX_TARGET=ipad2 mix firmware
+MIX_TARGET=ipad2_1 mix firmware
 mix upload nerves-XXXX.local
 ```
 
@@ -159,7 +176,7 @@ ssh root@IPAD-ADDRESS /usr/libexec/nerves-ipad2-helper boot
   to iOS by itself after ten minutes.
 - **The iPad stays dark.** Hold Home and Power until the Apple logo appears;
   it starts iOS.
-- **Start over.** `scripts/install --force-firmware root@IPAD-ADDRESS`
+- **Start over.** `mix ipad2.install --force-firmware root@IPAD-ADDRESS`
   rewrites the firmware and erases Nerves' application data.
 - **A watchdog** restarts the iPad into iOS if the Erlang VM stops
   responding for a minute.
@@ -172,7 +189,7 @@ partition and grow Data again. Restoring the iPad with iTunes does.
 
 | | |
 |---|---|
-| Internal flash, read and write | yes; see the limits in [docs/DESIGN.md](docs/DESIGN.md#the-flash-driver) |
+| Internal flash, read and write | yes, on the tested flash package; see [the limits](docs/DESIGN.md#the-flash-driver) |
 | A/B firmware slots with their own kernel, trial start, revert | yes |
 | USB networking and SSH, `mix upload` | yes |
 | Screen console (IEx on the display) | yes |
@@ -182,14 +199,23 @@ partition and grow Data again. Restoring the iPad with iTunes does.
 | Bluetooth, audio, touch, GPU, cameras | untested under Nerves |
 | Starting without iOS | no |
 
-## Tests
+## Development
 
 `scripts/test` runs on the computer: the partition planner, the firmware
 environment editor, slot selection, the kernel container, the whole
-install–upgrade–revert sequence on a disk image made by `fwup`, and, when ARM
-emulation is available, the initramfs's own scripts with the hardware mocked.
+install–upgrade–revert sequence on a disk image made by `fwup`, the package
+writer, the derivation of Apple's files (when the IPSW is cached), and, when
+ARM emulation is available, the initramfs's own scripts with the hardware
+mocked.
 
-## Repository layout
+The launcher's three small iOS programs need Apple's `ld64` linker to build,
+which most computers do not have, so `ios/prebuilt` carries them built from
+the sources in `ios/`. The build is reproducible: with
+[cctools-port](https://github.com/tpoechtrager/cctools-port) and
+[ldid](https://github.com/ProcursusTeam/ldid) set in `local.conf` (see
+`local.conf.example`), `scripts/build-ios-programs` rebuilds them byte for
+byte, and `scripts/prepare` then uses the fresh build instead. `scripts/test`
+fails if `ios/prebuilt` is older than its sources.
 
 | | |
 |---|---|
@@ -199,8 +225,9 @@ emulation is available, the initramfs's own scripts with the hardware mocked.
 | `boot/` | builds a slot's boot image; the trampoline iBEC jumps to |
 | `fwup.conf`, `fwup-ops.conf`, `fwup_include/` | disk layout, firmware tasks, runtime operations |
 | `rootfs_overlay/` | erlinit configuration and the pre-run script |
-| `ios/` | the launcher app, its root helper, the partition tool |
-| `scripts/` | `build-bootchain`, `build-ios-package`, `install`, `test` |
+| `ios/` | the launcher app, its root helper, the partition tool, the package's scripts, Apple's file derivation |
+| `lib/` | the `ipad2.prepare` and `ipad2.install` Mix tasks |
+| `scripts/` | `prepare`, `install`, `test`, `build-ios-programs` |
 | `example/` | a firmware project that uses this system |
 
 ## Licence and credits
@@ -213,9 +240,10 @@ Apple.
 
 This work stands on:
 
-- [Project Cascadia](https://github.com/Project-Cascadia), whose Linux port
-  to Apple's A5 provides the kernel platform code, the device tree, the
+- [Project Cascadia](https://github.com/rzxvx/Project-Cascadia), whose Linux
+  port to Apple's A5 provides the kernel platform code, the device tree, the
   loader trampoline and the iBEC patch used here
   ([docs/DESIGN.md](docs/DESIGN.md#provenance) lists the files)
-- kloader by winocm, and iBoot32Patcher by iH8sn0w
+- kloader by winocm, distributed by Legacy-iOS-Kit, and iBoot32Patcher by
+  iH8sn0w, whose signature patch for this iBEC is reproduced as eight bytes
 - the Nerves project
