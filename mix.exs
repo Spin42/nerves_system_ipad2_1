@@ -20,13 +20,12 @@ defmodule NervesSystemIpad21.MixProject do
       package: package(),
       deps: deps(),
       aliases: [loadconfig: [&bootstrap/1]],
-      docs: docs(),
-      preferred_cli_env: %{
-        docs: :docs,
-        "hex.build": :docs,
-        "hex.publish": :docs
-      }
+      docs: docs()
     ]
+  end
+
+  def cli do
+    [preferred_envs: %{docs: :docs, "hex.build": :docs, "hex.publish": :docs}]
   end
 
   def application do
@@ -82,7 +81,7 @@ defmodule NervesSystemIpad21.MixProject do
 
   defp docs do
     [
-      extras: ["README.md"],
+      extras: ["README.md", "CHANGELOG.md"],
       main: "readme",
       source_ref: "v#{@version}",
       source_url: @source_url
@@ -92,6 +91,8 @@ defmodule NervesSystemIpad21.MixProject do
   defp package do
     [
       files: package_files(),
+      # Python caches from local runs of the scripts are not part of the source.
+      exclude_patterns: [~r/__pycache__/, ~r/\.pyc$/],
       licenses: ["GPL-2.0-only"],
       links: %{"GitHub" => @source_url}
     ]
@@ -100,7 +101,7 @@ defmodule NervesSystemIpad21.MixProject do
   # Everything published: the build inputs, and what prepares and installs
   # the iPad.
   defp package_files do
-    build_files() ++ ["lib", "scripts", "ios", "docs", "LICENSE"]
+    build_files() ++ ["lib", "scripts", "ios", "docs", "LICENSE", "CHANGELOG.md"]
   end
 
   # What the system's build depends on; a change rebuilds it.
