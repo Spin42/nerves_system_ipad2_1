@@ -1,32 +1,19 @@
-# Example
+# Example firmware for the iPad2,1
 
-**TODO: Add description**
+A minimal Nerves project that uses `nerves_system_ipad2_1` from the parent
+directory. It brings up USB networking (the iPad hands the computer an
+address), SSH with the keys in `~/.ssh/id_*.pub`, and the IEx prompt on the
+iPad's screen.
 
-## Targets
+Read the system's [README](../README.md) first, including its warning, then:
 
-Nerves applications produce images for hardware targets based on the
-`MIX_TARGET` environment variable. If `MIX_TARGET` is unset, `mix` builds an
-image that runs on the host (e.g., your laptop). This is useful for executing
-logic tests, running utilities, and debugging. Other targets are represented by
-a short name like `rpi5` that maps to a Nerves system image for that platform.
-All of this logic is in the generated `mix.exs` and may be customized. For more
-information about targets see:
+```sh
+export MIX_TARGET=ipad2_1
+mix deps.get
+mix firmware
+mix ipad2.prepare --yes
+mix ipad2.install root@IPAD-ADDRESS
+```
 
-https://nerves.hexdocs.pm/supported-targets.html
-
-## Getting Started
-
-To start your Nerves app:
-  * `export MIX_TARGET=my_target` or prefix every command with
-    `MIX_TARGET=my_target`. For example, `MIX_TARGET=rpi5`
-  * Install dependencies with `mix deps.get`
-  * Create firmware with `mix firmware`
-  * Burn to an SD card with `mix burn`
-
-## Learn more
-
-  * Official docs: https://nerves.hexdocs.pm/getting-started.html
-  * Official website: https://nerves-project.org/
-  * Forum: https://elixirforum.com/c/nerves-forum
-  * Elixir Discord #nerves channel: https://discord.gg/elixir
-  * Source: https://github.com/nerves-project/nerves
+`NERVES_SSH_EXTRA_KEYS` adds public key files to the ones the firmware
+accepts, separated by `:`.

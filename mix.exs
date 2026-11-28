@@ -1,8 +1,8 @@
-defmodule NervesSystemIpad2.MixProject do
+defmodule NervesSystemIpad21.MixProject do
   use Mix.Project
 
   @github_organization "Spin42"
-  @app :nerves_system_ipad2
+  @app :nerves_system_ipad2_1
   @source_url "https://github.com/#{@github_organization}/#{@app}"
   @version Path.join(__DIR__, "VERSION")
            |> File.read!()
@@ -60,7 +60,7 @@ defmodule NervesSystemIpad2.MixProject do
       # this system uses GCC (not LLVM) for cross-compilation, none of
       # these need to be forwarded — Buildroot gets its target info from
       # TARGET_CONFIGURE_OPTS independently.
-      checksum: package_files()
+      checksum: build_files()
     ]
   end
 
@@ -76,7 +76,7 @@ defmodule NervesSystemIpad2.MixProject do
 
   defp description do
     """
-    Nerves System - iPad 2 (iPad2,1)
+    Nerves System - iPad 2 Wi-Fi (iPad2,1), experimental
     """
   end
 
@@ -97,7 +97,14 @@ defmodule NervesSystemIpad2.MixProject do
     ]
   end
 
+  # Everything published: the build inputs, and what prepares and installs
+  # the iPad.
   defp package_files do
+    build_files() ++ ["lib", "scripts", "ios", "docs", "LICENSE"]
+  end
+
+  # What the system's build depends on; a change rebuilds it.
+  defp build_files do
     [
       "rootfs_overlay",
       "fwup_include",

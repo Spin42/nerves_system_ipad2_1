@@ -3,7 +3,7 @@ defmodule Example.MixProject do
 
   @app :example
   @version "0.1.0"
-  @all_targets [:ipad2]
+  @all_targets [:ipad2_1]
 
   def project do
     [
@@ -53,7 +53,7 @@ defmodule Example.MixProject do
       # bumps to Nerves systems. Since these include Linux kernel and Erlang
       # version updates, please review their release notes in case
       # changes to your application are needed.
-      {:nerves_system_ipad2, path: "..", runtime: false, targets: :ipad2, nerves: [compile: true]}
+      {:nerves_system_ipad2_1, path: "..", runtime: false, targets: :ipad2_1, nerves: [compile: true]}
     ]
   end
 
