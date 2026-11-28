@@ -1,14 +1,8 @@
-# Copy to local.conf and adjust. These point at downloads and tools that are
-# not part of this repository; see "What you need" in the README.
+# Only needed to rebuild the launcher's iOS programs (scripts/build-ios-programs).
+# Copy to local.conf and adjust. scripts/prepare also uses these when set,
+# instead of the programs in ios/prebuilt.
 
-# Apple's restore image for the iPad2,1, iOS 8.4.1
-IPSW=$HOME/Downloads/iPad2,1_8.4.1_12H321_Restore.ipsw
-# The iBoot32Patcher program
-IBOOT32PATCHER=$HOME/src/iBoot32Patcher/iBoot32Patcher
-# kloader, from Legacy-iOS-Kit's resources directory
-KLOADER=$HOME/src/Legacy-iOS-Kit/resources/kloader
-# ld64 for arm-apple-darwin (cctools-port) and ldid
+# ld64 for arm-apple-darwin, from cctools-port
 IOS_LD=$HOME/cctools/bin/arm-apple-darwin11-ld
+# ldid, for ad-hoc signing
 LDID=$HOME/bin/ldid
-# Where scripts/build-bootchain puts Apple's boot files (default shown)
-#BOOTCHAIN=build/bootchain

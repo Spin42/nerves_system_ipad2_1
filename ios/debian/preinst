@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+if [ "$(sysctl -n hw.machine)" != iPad2,1 ] || [ "$(sysctl -n kern.osversion)" != 13G36 ]; then
+    echo "This package supports only the iPad2,1 on iOS 9.3.5 (13G36)."
+    exit 1
+fi

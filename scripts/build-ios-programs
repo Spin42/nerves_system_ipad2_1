@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Build the launcher's iOS programs and icons into ios/prebuilt. Only needed
+# after changing them: scripts/prepare uses ios/prebuilt as it is.
+#
+# Needs an armv7 iOS linker, which only Apple's ld64 provides on Linux
+# (https://github.com/tpoechtrager/cctools-port), ldid
+# (https://github.com/ProcursusTeam/ldid), clang, rsvg-convert and Pillow.
+#
+#   IOS_LD=.../arm-apple-darwin11-ld LDID=.../ldid scripts/build-ios-programs [OUT]
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+[ ! -f local.conf ] || . ./local.conf
+: "${IOS_LD:?set IOS_LD to an arm-apple-darwin ld64}"
+: "${LDID:?set LDID to ldid}"
+for tool in clang rsvg-convert python3; do command -v "$tool" >/dev/null || { echo "missing $tool" >&2; exit 1; }; done
+out=${1:-$root/ios/prebuilt}
+b=$(mktemp -d)
+trap 'rm -rf "$b"' EXIT
+mkdir -p "$b/stubs" "$out"
+cc=(clang -target armv7-apple-ios8.0 -marm -Os -Wall -Wextra -fno-stack-protector)
+ld=("$IOS_LD" -arch armv7 -iphoneos_version_min 8.0)
+# ld64 warns about a framework search path that does not exist on Linux.
+link() { "${ld[@]}" "$@" 2> >(grep -v "directory not found for option" >&2); }
+
+# Link-only import stubs; the real libraries are the ones on the iPad.
+stub() {
+    local name=$1 install=$2; shift 2
+    : > "$b/stubs/$name.s"
+    for symbol in "$@"; do printf '.p2align 2\n.globl %s\n%s:\n.long 0\n' "$symbol" "$symbol" >> "$b/stubs/$name.s"; done
+    clang -target armv7-apple-ios8.0 -c "$b/stubs/$name.s" -o "$b/stubs/$name.o"
+    link -dylib -install_name "$install" "$b/stubs/$name.o" -o "$b/stubs/$name.dylib"
+}
+stub libSystem /usr/lib/libSystem.B.dylib _read _write _lseek _rename _unlink _sleep _waitpid _fork _execve __exit \
+    _fopen _fread _fclose _malloc _free _memcmp _strcmp _CC_SHA256 _sysctlbyname _setgid _setuid _getuid _open _dup2 \
+    _close _setsid _signal _sync _puts _printf _pread _pwrite _fsync _ioctl _fsctl _strtoul _arc4random_buf ___error \
+    _memcpy _memset _memmove dyld_stub_binder _dyld_stub_binder
+stub libobjc /usr/lib/libobjc.A.dylib _objc_msgSend _objc_msgSend_stret _objc_getClass __objc_empty_cache \
+    __objc_empty_vtable 'OBJC_CLASS_$_NSObject' 'OBJC_METACLASS_$_NSObject' '_OBJC_CLASS_$_NSObject' '_OBJC_METACLASS_$_NSObject'
+stub UIKit /System/Library/Frameworks/UIKit.framework/UIKit _UIApplicationMain
+stub IOKit /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit _IOPMSchedulePowerEvent \
+    _IOServiceMatching _IOServiceGetMatchingService _IORegistryEntryCreateCFProperty _IOObjectRelease
+stub CoreFoundation /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation \
+    _CFDateCreate _CFAbsoluteTimeGetCurrent _CFStringCreateWithCString _CFGetTypeID _CFStringGetTypeID \
+    _CFStringGetCString _CFRelease
+
+# The helper checks the Apple-derived files against these sizes and hashes.
+{
+    echo 'static const struct asset assets[] = {'
+    grep -v '^#' ios/bootchain/expected.txt | while read -r path size digest; do
+        printf '{"%s",%s,{%s}},\n' "$path" "$size" "$(echo "$digest" | sed 's/../0x&,/g')"
+    done
+    echo '};'
+} > "$b/assets.h"
+
+build() { "${cc[@]}" -I"$b" -Iios/partition -Iios/lib -c "$2" -o "$b/$1.o"; }
+build Nerves ios/app/Nerves.m
+build partition ios/partition/nerves-partition.c
+build gpt_plan ios/partition/gpt_plan.c
+build helper ios/helper/helper.c
+for unit in uboot_env slot img3 bootimage; do build "$unit" "ios/lib/$unit.c"; done
+link -pie -e _main "$b/Nerves.o" "$b/stubs/libSystem.dylib" "$b/stubs/libobjc.dylib" "$b/stubs/UIKit.dylib" \
+    -o "$out/Nerves"
+link -pie -e _main "$b/helper.o" "$b/gpt_plan.o" "$b/uboot_env.o" "$b/slot.o" "$b/img3.o" "$b/bootimage.o" \
+    "$b/stubs/libSystem.dylib" "$b/stubs/IOKit.dylib" "$b/stubs/CoreFoundation.dylib" -o "$out/nerves-ipad2-helper"
+link -pie -e _main "$b/partition.o" "$b/gpt_plan.o" "$b/stubs/libSystem.dylib" -o "$out/nerves-partition"
+for binary in Nerves nerves-ipad2-helper nerves-partition; do "$LDID" -S "$out/$binary"; done
+
+# Icons: the unmodified (white) Nerves logo on a plain dark background.
+python3 - "$b" "$out" <<'PY'
+import subprocess, sys
+from pathlib import Path
+from PIL import Image
+work, out = Path(sys.argv[1]), Path(sys.argv[2])
+def render(width):
+    png = work / f"logo-{width}.png"
+    subprocess.run(["rsvg-convert", "-w", str(width), "ios/assets/nerves.svg", "-o", str(png)], check=True)
+    return Image.open(png).convert("RGBA")
+def icon(size, name):
+    canvas = Image.new("RGBA", (size, size), (18, 34, 52, 255))
+    logo = render(int(size * 0.62))
+    canvas.alpha_composite(logo, ((size - logo.width) // 2, (size - logo.height) // 2))
+    canvas.convert("RGB").save(out / name, optimize=True)
+icon(76, "Icon-76.png")
+icon(152, "Icon-76@2x.png")
+render(440).save(out / "logo.png", optimize=True)
+PY
+echo "$(scripts/ios-sources-digest)" > "$out/SOURCES"
+(cd "$out" && sha256sum Nerves nerves-ipad2-helper nerves-partition Icon-76.png Icon-76@2x.png logo.png)

@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Prepare everything the iPad needs, on this computer: the iOS launcher
+# package. Nothing is sent to the iPad; scripts/install does that.
+#
+#   scripts/prepare [--ipsw FILE] [--from-cascadia DIR] [--out DIR] [--yes]
+#
+# It needs two files that this repository may not contain, and fetches them
+# into ~/.cache/nerves_system_ipad2_1 unless told where they are:
+#
+#   the iPad2,1 iOS 8.4.1 restore image (IPSW, about 1.4 GB), from Apple's
+#   own server, checked against Apple's SHA-1; Apple's loader iBEC and the
+#   device tree come out of it
+#
+#   kloader, which starts iBEC from iOS, from a fixed revision of
+#   Legacy-iOS-Kit, checked against its SHA-256
+#
+# --ipsw FILE           use this IPSW instead of downloading it
+# --from-cascadia DIR   use what a Project Cascadia checkout already built
+#                       with "./cascadia k93 firmware" (see the README)
+# --out DIR             where the package goes (default build/ipad)
+# --yes                 download without asking
+#
+# The package contains Apple's code and kloader: do not redistribute it.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+ipsw_name=iPad2,1_8.4.1_12H321_Restore.ipsw
+ipsw_url=https://secure-appldnld.apple.com/ios8.4.1/031-31231-20150812-751BEF2C-3C8F-11E5-94D1-BB1A3A53DB92/$ipsw_name
+ipsw_sha1=529fc75ec834111e255a74241eeb14fb7cc5c46b
+kloader_url=https://raw.githubusercontent.com/LukeZGD/Legacy-iOS-Kit/23622f8fe72c09952089d5145a7b008cfcc90d9b/resources/kloader/kloader
+kloader_sha256=bec212b4d99a1e3b9fa4add663fa884a2435045d1e47051415f4e26e197f8132
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/nerves_system_ipad2_1
+out=$root/build/ipad
+ipsw=${IPSW:-}
+cascadia=
+yes=no
+usage() { echo "usage: scripts/prepare [--ipsw FILE] [--from-cascadia DIR] [--out DIR] [--yes]" >&2; exit 2; }
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --ipsw) [ $# -ge 2 ] || usage; ipsw=$2; shift 2 ;;
+    --from-cascadia) [ $# -ge 2 ] || usage; cascadia=$(cd "$2" && pwd); shift 2 ;;
+    --out) [ $# -ge 2 ] || usage; out=$2; shift 2 ;;
+    --yes) yes=yes; shift ;;
+    *) usage ;;
+    esac
+done
+fail() { echo "prepare: $*" >&2; exit 1; }
+for tool in python3 openssl curl sha1sum sha256sum; do
+    command -v "$tool" >/dev/null || fail "$tool is needed"
+done
+mkdir -p "$cache"
+
+# Downloads FILE from URL into the cache unless it is there and correct.
+fetch() { # url, file, hash program, hash, what, size
+    local url=$1 file=$2 program=$3 hash=$4 what=$5 size=$6
+    if [ -s "$file" ] && [ "$("$program" "$file" | cut -d' ' -f1)" = "$hash" ]; then
+        return 0
+    fi
+    if [ "$yes" = no ]; then
+        [ -t 0 ] || fail "$what is not in $cache; run again with --yes to download it ($size)"
+        printf 'Download %s (%s) from\n  %s\n? [y/N] ' "$what" "$size" "$url"
+        read -r answer
+        case "$answer" in y|Y|yes) ;; *) fail "nothing downloaded" ;; esac
+    fi
+    echo "==> Downloading $what"
+    curl -fL -C - --retry 3 --progress-bar -o "$file.part" "$url" || fail "the download stopped; run this again to resume"
+    [ "$("$program" "$file.part" | cut -d' ' -f1)" = "$hash" ] || { rm -f "$file.part"; fail "$what does not have the expected hash"; }
+    mv "$file.part" "$file"
+}
+
+sigpatched=''
+devicetree=''
+if [ -n "$cascadia" ]; then
+    a5=$cascadia/devices/a5
+    sigpatched=$a5/build/k93/bootchain-v2/iBEC.sigpatched
+    devicetree=$a5/build/k93/firmware-12H321/DeviceTree.k93ap.img3.dec
+    [ -s "$sigpatched" ] && [ -s "$devicetree" ] ||
+        fail "$cascadia has not built the iPad 2 boot chain: run ./cascadia k93 firmware there first"
+    for c in "$a5/$ipsw_name" "$cascadia/$ipsw_name"; do [ -n "$ipsw" ] || [ ! -s "$c" ] || ipsw=$c; done
+    [ ! -s "$a5/build/cache/kloader" ] || [ -s "$cache/kloader" ] || cp "$a5/build/cache/kloader" "$cache/kloader"
+fi
+if [ -z "$ipsw" ]; then
+    ipsw=$cache/$ipsw_name
+    fetch "$ipsw_url" "$ipsw" sha1sum "$ipsw_sha1" "the iPad2,1 iOS 8.4.1 restore image" "1.4 GB"
+else
+    echo "==> Checking $ipsw"
+    [ "$(sha1sum "$ipsw" | cut -d' ' -f1)" = "$ipsw_sha1" ] || fail "$ipsw is not Apple's iPad2,1 8.4.1 restore image"
+fi
+fetch "$kloader_url" "$cache/kloader" sha256sum "$kloader_sha256" "kloader" "52 KB"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+echo "==> Deriving Apple's boot files"
+python3 ios/bootchain/derive.py "$ipsw" "$cache/kloader" "$work/apple" ${sigpatched:+"$sigpatched" "$devicetree"}
+
+# The iOS programs need Apple's linker to build, so the repository carries
+# them built. With that toolchain configured they are built here instead.
+[ ! -f local.conf ] || . ./local.conf
+programs=$root/ios/prebuilt
+if [ -n "${IOS_LD:-}" ] && [ -n "${LDID:-}" ]; then
+    echo "==> Building the iOS programs"
+    programs=$work/programs
+    scripts/build-ios-programs "$programs" > "$work/programs.log" || { cat "$work/programs.log" >&2; exit 1; }
+elif [ "$(cat ios/prebuilt/SOURCES)" != "$(scripts/ios-sources-digest)" ]; then
+    fail "ios/prebuilt is older than its sources; rebuild it with scripts/build-ios-programs"
+fi
+
+version=$(cat VERSION)
+mkdir -p "$out"
+deb=$out/nerves-ipad2_1-$version.deb
+python3 scripts/make-package.py "$version" "$programs" "$work/apple" "$deb" > /dev/null
+echo "==> Ready: $deb"
+echo "    It contains Apple's code and kloader: keep it to yourself."
+echo "    Next: mix ipad2.install root@IPAD-ADDRESS (or scripts/install)"

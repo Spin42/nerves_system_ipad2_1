@@ -1,0 +1,10 @@
+# The files of the iOS package that come from Apple's IPSW and from kloader:
+# where the package installs them, their size and SHA-256. Every input is
+# pinned, so they are the same for everyone. scripts/prepare checks what it
+# derives against this list, and the helper checks the installed files
+# before each start.
+/ramdisk 4188 dd85d3441b2351f8121513f0836ec1ddb701e42a3c125aac27841182b8536d5c
+/devicetree 77392 f3726b8ff98a4378e54ead71548be2f58e58d3ee811d092f29edb13739c61648
+/usr/local/nerves-ipad2/kloader 52064 bec212b4d99a1e3b9fa4add663fa884a2435045d1e47051415f4e26e197f8132
+/usr/local/nerves-ipad2/iBEC.upgrade 290816 6c6aaa92dfdf0e71c7dfe7c8f62ffdb91621a45400edf28b95432741b4035247
+/usr/local/nerves-ipad2/kernelcache.template 92 cffc7e4268c69dd11607602668fc81ffa33cee470ef1ce942f5916fb6c291888

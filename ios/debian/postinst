@@ -1,0 +1,25 @@
+#!/bin/sh
+# Make room for Nerves, once. Every refusal below leaves storage unchanged,
+# except status 14, which reports a partition-table write that stopped part-way.
+chown root:wheel /usr/libexec/nerves-ipad2-helper
+chmod 4755 /usr/libexec/nerves-ipad2-helper
+tool=/usr/local/nerves-ipad2/nerves-partition
+if "$tool" status | grep -q '^present'; then
+    echo "Nerves storage is already set up."
+elif ! report=$(/sbin/fsck_hfs -n -l /dev/disk0s1s2 2>&1); then
+    # fsck_hfs refuses a live check whose output goes to the volume it checks,
+    # so the report is kept in memory.
+    echo "The Data filesystem did not pass its check; storage was not changed."
+    echo "$report"
+else
+    "$tool" ensure --yes
+    status=$?
+    case "$status" in
+    0) echo "Restart the iPad once to finish setting up Nerves storage." ;;
+    14) echo "The partition table update stopped part-way. Do not restart; run '$tool status' and get help."; exit 1 ;;
+    *) echo "Nerves storage was not set up (status $status); nothing was changed." ;;
+    esac
+fi
+sync
+su -c /usr/bin/uicache mobile || true
+exit 0

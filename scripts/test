@@ -134,9 +134,54 @@ fi
 
 # The initramfs's own scripts and programs under ARM emulation, when the
 # system has been built and this computer can run ARM programs.
-images=$(ls -d "$root"/.nerves/artifacts/nerves_system_ipad2-portable-*/images 2>/dev/null | head -n 1)
+images=$(ls -d "$root"/.nerves/artifacts/nerves_system_ipad2_1-portable-*/images 2>/dev/null | head -n 1)
 if [ -s "${images:-}/initramfs.gz" ] && [ -e /proc/sys/fs/binfmt_misc/qemu-arm ] && unshare -r true 2>/dev/null; then
     "$root/test/initramfs.sh" "$images"
 else
     echo "initramfs: skipped (needs a built system, qemu-arm in binfmt_misc and user namespaces)"
+fi
+
+# The prebuilt iOS programs must have been built from the current sources.
+[ "$(cat "$root/ios/prebuilt/SOURCES")" = "$("$root/scripts/ios-sources-digest")" ] ||
+    { echo "ios/prebuilt is older than its sources: run scripts/build-ios-programs" >&2; exit 1; }
+echo "prebuilt: the iOS programs match their sources"
+
+# The package writer, on the prebuilt programs and stand-ins for Apple's files.
+apple="$out/apple"
+mkdir -p "$apple/usr/local/nerves-ipad2"
+for f in devicetree ramdisk usr/local/nerves-ipad2/iBEC.upgrade usr/local/nerves-ipad2/kernelcache.template \
+    usr/local/nerves-ipad2/kloader; do
+    head -c 100 /dev/urandom > "$apple/$f"
+done
+python3 "$root/scripts/make-package.py" 9.9.9 "$root/ios/prebuilt" "$apple" "$out/test.deb" > /dev/null
+python3 - "$out/test.deb" <<'PY'
+import io, sys, tarfile
+data = open(sys.argv[1], "rb").read()
+assert data[:8] == b"!<arch>\n"
+members, at = {}, 8
+while at < len(data):
+    name, size = data[at:at + 16].decode().strip(), int(data[at + 48:at + 58])
+    members[name] = data[at + 60:at + 60 + size]
+    at += 60 + size + size % 2
+assert list(members) == ["debian-binary", "control.tar.gz", "data.tar.gz"] and members["debian-binary"] == b"2.0\n"
+control = tarfile.open(fileobj=io.BytesIO(members["control.tar.gz"]))
+assert {"./control", "./preinst", "./postinst", "./postrm"} <= set(control.getnames())
+assert b"Version: 9.9.9" in control.extractfile("./control").read()
+files = {m.name: m for m in tarfile.open(fileobj=io.BytesIO(members["data.tar.gz"]))}
+assert all(m.uid == 0 and m.gid == 0 for m in files.values())
+assert files["./usr/libexec/nerves-ipad2-helper"].mode == 0o4755
+for path in ("./Applications/Nerves.app/Nerves", "./devicetree", "./ramdisk",
+             "./usr/local/nerves-ipad2/kloader", "./usr/local/nerves-ipad2/iBEC.upgrade"):
+    assert path in files, path
+print("package: the .deb has the expected structure, ownership and modes")
+PY
+
+# The Apple-derived files, when the IPSW and kloader are at hand.
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/nerves_system_ipad2_1
+ipsw=${IPSW:-$cache/iPad2,1_8.4.1_12H321_Restore.ipsw}
+if [ -s "$ipsw" ] && [ -s "$cache/kloader" ]; then
+    python3 "$root/ios/bootchain/derive.py" "$ipsw" "$cache/kloader" "$out/derived" > /dev/null
+    echo "derive: the IPSW gives exactly the pinned Apple files"
+else
+    echo "derive: skipped (no IPSW and kloader in $cache; scripts/prepare fetches them)"
 fi

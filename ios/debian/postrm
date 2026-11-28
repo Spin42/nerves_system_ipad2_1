@@ -1,0 +1,18 @@
+#!/bin/sh
+# The helper writes /kernelcache, so dpkg does not own it. It is removed only
+# if it is still the file the helper wrote: another package may own it now.
+# The Nerves partition and its firmware stay; see the README.
+case "$1" in
+remove|purge)
+    record=/usr/local/nerves-ipad2/kernelcache.sha256
+    if [ -s "$record" ] && [ -f /kernelcache ] &&
+        [ "$(openssl dgst -sha256 /kernelcache | sed 's/.*= //')" = "$(cat "$record")" ]; then
+        rm -f /kernelcache
+    fi
+    rm -f "$record"
+    rmdir /usr/local/nerves-ipad2 2>/dev/null
+    sync
+    su -c /usr/bin/uicache mobile || true
+    ;;
+esac
+exit 0
