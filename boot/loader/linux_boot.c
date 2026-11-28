@@ -1,3 +1,4 @@
+/* From Project Cascadia (devices/a5/pongo); paths in its comments refer to that tree. */
 /*
  * linux_boot — iBEC ACE trampoline @ 0x80000000.
  *

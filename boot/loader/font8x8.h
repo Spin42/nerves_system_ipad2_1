@@ -1,3 +1,4 @@
+/* From Project Cascadia (devices/a5/pongo); paths in its comments refer to that tree. */
 /* ASCII 32-127 — same glyphs as font8x8.inc / gpio-poll */
 #ifndef FONT8X8_H
 #define FONT8X8_H

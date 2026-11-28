@@ -1,3 +1,4 @@
+/* From Project Cascadia (devices/a5/pongo); paths in its comments refer to that tree. */
 /* Framebuffer text using font8x8 (same as gpio-poll / fb-text). */
 #ifndef FB_TEXT8_H
 #define FB_TEXT8_H

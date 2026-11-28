@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# From Project Cascadia (devices/a5/scripts); paths in its comments refer to that tree.
 """Patch iBEC to boot Linux from the NAND by itself: the PC-less route.
 
     patch-ibec-upgrade.py [--stay] [--stop STAGE] IBEC_PATCHED OUT

@@ -1,3 +1,4 @@
+/* From Project Cascadia (devices/a5/pongo); paths in its comments refer to that tree. */
 	.arch	armv7-a
 	.syntax	unified
 	.arm

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# From Project Cascadia (devices/a5/scripts); paths in its comments refer to that tree.
 """Wrap a patched, PLAINTEXT iBoot image in an img3 that carries no KBAG.
 
 Why this exists.  An image sent to a device that reached DFU through kloader
