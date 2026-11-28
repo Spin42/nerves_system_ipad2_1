@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Build the iOS package that installs the Nerves launcher on an iPad2,1
 # running iOS 9.3.5 (13G36): the home-screen app, its root helper, the
-# partition and serial-number tools and the boot files. Nothing is installed or booted here.
+# partition tool and the files iBEC needs. The kernel is not part of the
+# package: it comes from the firmware on the Nerves disk. Nothing is installed or booted here.
 #
 # Inputs (environment, or the same names in ./local.conf):
-#   BOOT_ASSETS  directory with kernelcache, ramdisk, devicetree, iBEC.upgrade
+#   BOOTCHAIN    directory made by scripts/build-bootchain (default
+#                build/bootchain), with iBEC.upgrade (the patched iBEC) and
+#                DeviceTree.k93ap.img3.dec, both derived from the IPSW
+#   IPSW         iPad2,1_8.4.1_12H321_Restore.ipsw
 #   KLOADER      kloader binary (pinned by hash below)
 #   IOS_LD       ld64 for arm-apple-darwin (cctools-port)
 #   LDID         ldid, for ad-hoc signing
@@ -13,7 +17,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 [ ! -f local.conf ] || . ./local.conf
-: "${BOOT_ASSETS:?set BOOT_ASSETS to the directory holding the boot files}"
+BOOTCHAIN=${BOOTCHAIN:-$root/build/bootchain}
+: "${IPSW:?set IPSW to the iPad2,1 8.4.1 restore image}"
 : "${KLOADER:?set KLOADER to the kloader binary}"
 : "${IOS_LD:?set IOS_LD to the arm-apple-darwin ld64}"
 : "${LDID:?set LDID to ldid}"
@@ -39,7 +44,7 @@ stub() {
     clang -target armv7-apple-ios8.0 -c "$b/stubs/$name.s" -o "$b/stubs/$name.o"
     link -dylib -install_name "$install" "$b/stubs/$name.o" -o "$b/stubs/$name.dylib"
 }
-stub libSystem /usr/lib/libSystem.B.dylib _waitpid _fork _execve __exit _fopen _fread _fclose _malloc _free \
+stub libSystem /usr/lib/libSystem.B.dylib _read _write _lseek _rename _unlink _sleep _waitpid _fork _execve __exit _fopen _fread _fclose _malloc _free \
     _memcmp _strcmp _CC_SHA256 _sysctlbyname _setgid _setuid _getuid _open _dup2 _close _setsid _signal _sync \
     _puts _printf _pread _pwrite _fsync _ioctl _fsctl _strtoul _arc4random_buf ___error _memcpy _memset _memmove \
     dyld_stub_binder _dyld_stub_binder
@@ -52,12 +57,44 @@ stub CoreFoundation /System/Library/Frameworks/CoreFoundation.framework/CoreFoun
     _CFDateCreate _CFAbsoluteTimeGetCurrent _CFStringCreateWithCString _CFGetTypeID _CFStringGetTypeID \
     _CFStringGetCString _CFRelease
 
-# Boot files, and the hashes the helper checks before every start.
-for name in kernelcache ramdisk devicetree; do cp "$BOOT_ASSETS/$name" "$pkg/$name"; done
-cp "$BOOT_ASSETS/iBEC.upgrade" "$KLOADER" "$pkg/usr/local/nerves-ipad2/"
+# What iBEC needs besides the kernel, which the helper takes from the
+# firmware: its own patched image, a ramdisk and device tree it insists on,
+# and the container for the kernel. All are derived from the IPSW.
+for f in iBEC.upgrade DeviceTree.k93ap.img3.dec; do [ -s "$BOOTCHAIN/$f" ] || { echo "missing $BOOTCHAIN/$f" >&2; exit 1; }; done
+[ -s "$IPSW" ] || { echo "missing IPSW $IPSW" >&2; exit 1; }
+python3 - "$IPSW" "$BOOTCHAIN/DeviceTree.k93ap.img3.dec" "$pkg" <<'PY'
+import sys, zipfile
+from pathlib import Path
+sys.path.insert(0, "ios/bootchain")
+from img3pack import pack_plain, parse_tags
+ipsw, devicetree, pkg = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+def img3(archive, kind, names):
+    for name in names:
+        data = archive.read(name)
+        if data[:4] == b"3gmI" and data[16:20][::-1] == kind:
+            return data
+    raise SystemExit("the IPSW has no %s image" % kind.decode())
+with zipfile.ZipFile(ipsw) as z:
+    names = z.namelist()
+    kernel = img3(z, b"krnl", ["kernelcache.release.k93"])
+    ramdisk = img3(z, b"rdsk", [i.filename for i in z.infolist()
+                                if i.filename.endswith(".dmg") and i.file_size < 100 << 20])
+    tree = img3(z, b"dtre", [n for n in names if n.endswith("DeviceTree.k93ap.img3")])
+outputs = {
+    # The helper replaces this container's empty payload with a slot's kernel.
+    "usr/local/nerves-ipad2/kernelcache.template": pack_plain(kernel, b""),
+    "ramdisk": pack_plain(ramdisk, bytes(4096)),
+    "devicetree": pack_plain(tree, devicetree.read_bytes()),
+}
+for path, data in outputs.items():
+    assert not any(tag == b"GABK" for _, tag, _, _ in parse_tags(data)), path
+    (pkg / path).write_bytes(data)
+PY
+cp "$BOOTCHAIN/iBEC.upgrade" "$KLOADER" "$pkg/usr/local/nerves-ipad2/"
 {
     echo 'static const struct asset assets[] = {'
-    for path in /kernelcache /ramdisk /devicetree /usr/local/nerves-ipad2/kloader /usr/local/nerves-ipad2/iBEC.upgrade; do
+    for path in /ramdisk /devicetree /usr/local/nerves-ipad2/kloader /usr/local/nerves-ipad2/iBEC.upgrade \
+        /usr/local/nerves-ipad2/kernelcache.template; do
         digest=$(sha256sum "$pkg$path" | cut -d' ' -f1 | sed 's/../0x&,/g')
         printf '{"%s",%s,{%s}},\n' "$path" "$(stat -c%s "$pkg$path")" "$digest"
     done
@@ -66,20 +103,18 @@ cp "$BOOT_ASSETS/iBEC.upgrade" "$KLOADER" "$pkg/usr/local/nerves-ipad2/"
 
 build() { # name source libraries...
     local name=$1 source=$2; shift 2
-    "${cc[@]}" -I"$b" -Iios/partition -Iios/serial -c "$source" -o "$b/$name.o"
+    "${cc[@]}" -I"$b" -Iios/partition -Iios/lib -c "$source" -o "$b/$name.o"
 }
 build Nerves ios/app/Nerves.m
 link -pie -e _main "$b/Nerves.o" "$b/stubs/libSystem.dylib" "$b/stubs/libobjc.dylib" "$b/stubs/UIKit.dylib" -o "$b/Nerves" 
-build helper ios/helper/helper.c
-link -pie -e _main "$b/helper.o" "$b/stubs/libSystem.dylib" "$b/stubs/IOKit.dylib" "$b/stubs/CoreFoundation.dylib" -o "$b/helper"
 build partition ios/partition/nerves-partition.c
 build gpt_plan ios/partition/gpt_plan.c
+build helper ios/helper/helper.c
+for unit in uboot_env slot img3 bootimage; do build "$unit" "ios/lib/$unit.c"; done
+link -pie -e _main "$b/helper.o" "$b/gpt_plan.o" "$b/uboot_env.o" "$b/slot.o" "$b/img3.o" "$b/bootimage.o" "$b/stubs/libSystem.dylib" \
+    "$b/stubs/IOKit.dylib" "$b/stubs/CoreFoundation.dylib" -o "$b/helper"
 link -pie -e _main "$b/partition.o" "$b/gpt_plan.o" "$b/stubs/libSystem.dylib" -o "$b/nerves-partition"
-build serial ios/serial/nerves-serial.c
-build uboot_env ios/serial/uboot_env.c
-link -pie -e _main "$b/serial.o" "$b/uboot_env.o" "$b/gpt_plan.o" "$b/stubs/libSystem.dylib" "$b/stubs/IOKit.dylib" \
-    "$b/stubs/CoreFoundation.dylib" -o "$b/nerves-serial"
-for binary in Nerves helper nerves-partition nerves-serial; do "$LDID" -S "$b/$binary"; done
+for binary in Nerves helper nerves-partition; do "$LDID" -S "$b/$binary"; done
 
 # Icons: the unmodified (white) Nerves logo on a plain dark background.
 python3 - "$b" <<'PY'
@@ -107,7 +142,7 @@ cp "$b/Icon-76.png" "$b/Icon-76@2x.png" "$b/logo.png" "$app/"
 cp ios/assets/LicenseRef-Nerves-Logo.txt "$app/"
 cp LICENSE "$app/COPYING"
 cp "$b/helper" "$pkg/usr/libexec/nerves-ipad2-helper"
-cp "$b/nerves-partition" "$b/nerves-serial" "$pkg/usr/local/nerves-ipad2/"
+cp "$b/nerves-partition" "$pkg/usr/local/nerves-ipad2/"
 
 cat > "$pkg/DEBIAN/control" <<CONTROL
 Package: local.nerves.ipad2
@@ -136,8 +171,6 @@ cat > "$pkg/DEBIAN/postinst" <<'POSTINST'
 chown root:wheel /usr/libexec/nerves-ipad2-helper
 chmod 4755 /usr/libexec/nerves-ipad2-helper
 tool=/usr/local/nerves-ipad2/nerves-partition
-size=1024
-[ ! -s /var/root/.nerves-partition-mib ] || size=$(cat /var/root/.nerves-partition-mib)
 if "$tool" status | grep -q '^present'; then
     echo "Nerves storage is already set up."
 elif ! report=$(/sbin/fsck_hfs -n -l /dev/disk0s1s2 2>&1); then
@@ -146,7 +179,7 @@ elif ! report=$(/sbin/fsck_hfs -n -l /dev/disk0s1s2 2>&1); then
     echo "The Data filesystem did not pass its check; storage was not changed."
     echo "$report"
 else
-    "$tool" ensure "$size" --yes
+    "$tool" ensure --yes
     status=$?
     case "$status" in
     0) echo "Restart the iPad once to finish setting up Nerves storage." ;;
@@ -158,8 +191,28 @@ sync
 su -c /usr/bin/uicache mobile || true
 exit 0
 POSTINST
-chmod 755 "$pkg/DEBIAN/preinst" "$pkg/DEBIAN/postinst" "$app/Nerves" "$pkg/usr/local/nerves-ipad2/kloader" \
-    "$pkg/usr/local/nerves-ipad2/nerves-partition" "$pkg/usr/local/nerves-ipad2/nerves-serial"
+cat > "$pkg/DEBIAN/postrm" <<'POSTRM'
+#!/bin/sh
+# The helper writes /kernelcache, so dpkg does not own it. It is removed only
+# if it is still the file the helper wrote: another package may own it now.
+# The Nerves partition and its firmware stay; see the README.
+case "$1" in
+remove|purge)
+    record=/usr/local/nerves-ipad2/kernelcache.sha256
+    if [ -s "$record" ] && [ -f /kernelcache ] &&
+        [ "$(openssl dgst -sha256 /kernelcache | sed 's/.*= //')" = "$(cat "$record")" ]; then
+        rm -f /kernelcache
+    fi
+    rm -f "$record"
+    rmdir /usr/local/nerves-ipad2 2>/dev/null
+    sync
+    su -c /usr/bin/uicache mobile || true
+    ;;
+esac
+exit 0
+POSTRM
+chmod 755 "$pkg/DEBIAN/preinst" "$pkg/DEBIAN/postinst" "$pkg/DEBIAN/postrm" "$app/Nerves" "$pkg/usr/local/nerves-ipad2/kloader" \
+    "$pkg/usr/local/nerves-ipad2/nerves-partition"
 chmod 4755 "$pkg/usr/libexec/nerves-ipad2-helper"
 deb="$b/nerves-ipad2_${version}_iphoneos-arm.deb"
 dpkg-deb --root-owner-group -Zgzip -b "$pkg" "$deb" >/dev/null

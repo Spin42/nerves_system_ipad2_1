@@ -53,15 +53,40 @@ static unsigned header_crc(const unsigned char *header)
     return crc32(h, H_SIZE);
 }
 
-static int header_ok(const unsigned char *h, unsigned long long self, unsigned long long alt,
-                     unsigned long long entries)
+/* A header that describes itself correctly, wherever it is. */
+static int header_valid(const unsigned char *h)
 {
     static const unsigned char signature[8] = {'E', 'F', 'I', ' ', 'P', 'A', 'R', 'T'};
     /* iOS writes revision 1 here, not the 0x00010000 of the UEFI specification. */
     return same(h, signature, 8) && le32(h + 8) == 1 && le32(h + 12) == H_SIZE &&
-           header_crc(h) == le32(h + H_CRC) && le64(h + H_SELF) == self && le64(h + H_ALT) == alt &&
-           le64(h + H_ENTRIES) == entries && le32(h + H_ENTRY_SIZE) == GPT_ENTRY &&
+           header_crc(h) == le32(h + H_CRC) && le32(h + H_ENTRY_SIZE) == GPT_ENTRY &&
            zero(h + H_SIZE, GPT_SECTOR - H_SIZE);
+}
+
+static int header_ok(const unsigned char *h, unsigned long long self, unsigned long long alt,
+                     unsigned long long entries)
+{
+    return header_valid(h) && le64(h + H_SELF) == self && le64(h + H_ALT) == alt && le64(h + H_ENTRIES) == entries;
+}
+
+unsigned long long gpt_backup_header_sector(const unsigned char primary_header[GPT_SECTOR],
+                                            unsigned long long disk_sectors)
+{
+    unsigned long long alt = le64(primary_header + H_ALT);
+    if (!header_valid(primary_header) || le64(primary_header + H_SELF) != GPT_PRIMARY_HEADER ||
+        le64(primary_header + H_ENTRIES) != GPT_PRIMARY_ENTRIES || !disk_sectors || alt != disk_sectors - 1 ||
+        le64(primary_header + H_LAST) >= alt)
+        return 0;
+    return alt;
+}
+
+unsigned long long gpt_backup_entries_sector(const unsigned char backup_header[GPT_SECTOR])
+{
+    unsigned long long entries = le64(backup_header + H_ENTRIES);
+    if (!header_valid(backup_header) || le64(backup_header + H_ALT) != GPT_PRIMARY_HEADER ||
+        entries <= le64(backup_header + H_LAST) || entries >= le64(backup_header + H_SELF))
+        return 0;
+    return entries;
 }
 
 static void view(const unsigned char *e, struct gpt_entry_view *out)
@@ -91,8 +116,11 @@ enum gpt_error gpt_read(const unsigned char primary_header[GPT_SECTOR],
                         struct gpt_table *table)
 {
     unsigned count, used;
-    if (!header_ok(primary_header, GPT_PRIMARY_HEADER, GPT_BACKUP_HEADER, GPT_PRIMARY_ENTRIES) ||
-        !header_ok(backup_header, GPT_BACKUP_HEADER, GPT_PRIMARY_HEADER, GPT_BACKUP_ENTRIES))
+    unsigned long long backup = le64(primary_header + H_ALT);
+    if (!header_ok(primary_header, GPT_PRIMARY_HEADER, backup, GPT_PRIMARY_ENTRIES) ||
+        !gpt_backup_entries_sector(backup_header) ||
+        !header_ok(backup_header, backup, GPT_PRIMARY_HEADER, gpt_backup_entries_sector(backup_header)) ||
+        le64(primary_header + H_LAST) >= gpt_backup_entries_sector(backup_header))
         return GPT_BAD_HEADER;
     count = le32(primary_header + H_COUNT);
     used = count * GPT_ENTRY;
@@ -118,6 +146,23 @@ enum gpt_error gpt_read(const unsigned char primary_header[GPT_SECTOR],
                 return GPT_BAD_ENTRIES;
     }
     return GPT_OK;
+}
+
+unsigned gpt_find(const unsigned char primary_header[GPT_SECTOR], const unsigned char primary_entries[GPT_SECTOR],
+                  const char *name)
+{
+    struct gpt_entry_view entry;
+    unsigned count = le32(primary_header + H_COUNT);
+    if (!header_valid(primary_header) || le64(primary_header + H_SELF) != GPT_PRIMARY_HEADER ||
+        le64(primary_header + H_ENTRIES) != GPT_PRIMARY_ENTRIES || count < 1 || count > GPT_MAX_ENTRIES ||
+        crc32(primary_entries, count * GPT_ENTRY) != le32(primary_header + H_ENTRIES_CRC))
+        return 0;
+    for (unsigned i = 0; i < count; ++i) {
+        view(primary_entries + i * GPT_ENTRY, &entry);
+        if (name_is(&entry, name))
+            return i + 1;
+    }
+    return 0;
 }
 
 enum gpt_error gpt_plan_append(const unsigned char primary_header[GPT_SECTOR],
@@ -188,7 +233,7 @@ const char *gpt_error_text(enum gpt_error error)
 {
     switch (error) {
     case GPT_OK: return "ok";
-    case GPT_BAD_HEADER: return "a GPT header is not the expected one";
+    case GPT_BAD_HEADER: return "the GPT headers are not valid or do not match each other";
     case GPT_BAD_ENTRIES: return "the GPT entry arrays are inconsistent";
     case GPT_UNEXPECTED_LAYOUT: return "the second partition is not Data, or the table is full";
     case GPT_ALREADY_PRESENT: return "a partition with that name already exists";

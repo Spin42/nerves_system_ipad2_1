@@ -18,7 +18,8 @@ int uboot_env_valid(const unsigned char *env, unsigned long size);
 /* The value of a variable in a valid block, or a null pointer. */
 const char *uboot_env_get(const unsigned char *env, unsigned long size, const char *name);
 
-/* Append a variable to a valid block that lacks it and renew the checksum.
- * Returns 0, or -1 if the block is invalid, has the variable or is full. */
-int uboot_env_add(unsigned char *env, unsigned long size, const char *name, const char *value);
+/* Set a variable in a valid block, replacing any earlier value, and renew
+ * the checksum. Returns 0, or -1 if the block is invalid or too full; the
+ * block is unchanged then. */
+int uboot_env_set(unsigned char *env, unsigned long size, const char *name, const char *value);
 #endif

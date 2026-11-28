@@ -9,8 +9,38 @@ cc -std=gnu11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
     "$root/test/test_gpt_plan.c" "$root/ios/partition/gpt_plan.c" -o "$out/test_gpt_plan"
 "$out/test_gpt_plan" ${GPT_FIXTURE:+"$GPT_FIXTURE"}
 cc -std=gnu11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
-    "$root/test/test_uboot_env.c" "$root/ios/serial/uboot_env.c" -o "$out/test_uboot_env"
+    "$root/test/test_uboot_env.c" "$root/ios/lib/uboot_env.c" -o "$out/test_uboot_env"
 "$out/test_uboot_env"
+cc -std=gnu11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+    "$root/test/test_slot.c" "$root/ios/lib/slot.c" "$root/ios/lib/uboot_env.c" -o "$out/test_slot"
+"$out/test_slot"
+cc -std=gnu11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+    "$root/test/test_img3.c" "$root/ios/lib/img3.c" -o "$out/test_img3"
+"$out/test_img3"
+# The C packer must produce exactly what the reference packer produces, for
+# templates with and without a KBAG and for payloads of every padding.
+python3 - "$root" "$out" <<'PY'
+import os, struct, subprocess, sys
+root, out = sys.argv[1:3]
+sys.path.insert(0, root + "/ios/bootchain")
+from img3pack import pack_plain
+def tag(name, data, extra=0):
+    return struct.pack("<4sII", name[::-1], 12 + len(data) + extra, len(data)) + data + bytes(extra)
+def template(kbag):
+    tags = tag(b"TYPE", b"lnrk", 20) + tag(b"DATA", os.urandom(48))
+    if kbag:
+        tags += tag(b"KBAG", os.urandom(56)) + tag(b"KBAG", os.urandom(56))
+    tags += tag(b"SHSH", os.urandom(128)) + tag(b"CERT", os.urandom(300), 4)
+    return struct.pack("<4sIII4s", b"3gmI", 20 + len(tags), len(tags), 77, b"lnrk") + tags
+for kbag in (False, True):
+    for size in (0, 1, 15, 16, 17, 4096, 70001):
+        t, p = template(kbag), os.urandom(size)
+        open(out + "/t.img3", "wb").write(t)
+        open(out + "/p.bin", "wb").write(p)
+        subprocess.run([out + "/test_img3", out + "/t.img3", out + "/p.bin", out + "/o.img3"], check=True)
+        assert open(out + "/o.img3", "rb").read() == pack_plain(t, p), (kbag, size)
+print("img3: the C packer matches the reference packer")
+PY
 # The editor's output must be an environment that fwup's own reader accepts.
 if command -v fwup >/dev/null && fwup --version >/dev/null 2>&1; then
     cat > "$out/env.conf" <<'CONF'
@@ -37,4 +67,76 @@ CONF
     dd if="$out/env.bin" of="$out/disk.img" bs=512 seek=2048 conv=notrunc status=none
     fwup -a -d "$out/disk.img" -i "$out/env.fw" -t check -q
     echo "uboot_env: fwup accepts the edited environment"
+fi
+
+# The whole path on a host disk image: fwup lays out the disk from the real
+# fwup.conf, and the launcher's logic selects, checks and wraps a slot's boot
+# image, through an upgrade, its trial, a revert and a validated upgrade.
+if command -v fwup >/dev/null && fwup --version >/dev/null 2>&1 && command -v dtc >/dev/null; then
+    sys="$out/system"
+    mkdir -p "$sys/images"
+    printf '/dts-v1/;\n/ { chosen { linux,initrd-start = <0>; linux,initrd-end = <0>; }; };\n' |
+        dtc -I dts -O dtb -o "$out/test.dtb" - 2>/dev/null
+    for version in 1 2; do
+        head -c 300000 /dev/urandom > "$out/zImage$version"
+        head -c 70000 /dev/urandom > "$out/initramfs$version"
+        head -c 2000 /dev/urandom > "$out/loader.bin"
+        python3 "$root/boot/make-boot-image.py" image "$out/loader.bin" "$out/zImage$version" "$out/test.dtb" \
+            "$out/initramfs$version" "$sys/images/boot.img" >/dev/null
+        cp "$sys/images/boot.img" "$out/boot$version.img"
+        head -c 100000 /dev/urandom > "$sys/images/rootfs.squashfs"
+        NERVES_SYSTEM="$sys" NERVES_SDK_IMAGES="$root" NERVES_SDK_VERSION="0.0.$version" NERVES_FW_VCS_IDENTIFIER=test \
+            NERVES_FW_MISC= fwup -c -f "$root/fwup.conf" -o "$out/fw$version.fw"
+    done
+    NERVES_SDK_IMAGES="$root" fwup -c -f "$root/fwup-ops.conf" -o "$out/ops.fw"
+    cc -std=gnu11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined "$root/test/test_boot_flow.c" \
+        "$root/ios/lib/bootimage.c" "$root/ios/lib/img3.c" "$root/ios/lib/slot.c" "$root/ios/lib/uboot_env.c" \
+        -lcrypto -o "$out/test_boot_flow"
+    python3 - "$root" "$out" <<'PY'
+import os, struct, sys
+root, out = sys.argv[1:3]
+sys.path.insert(0, root + "/ios/bootchain")
+from img3pack import pack_plain
+tags = b"".join(struct.pack("<4sII", n[::-1], 12 + len(d), len(d)) + d
+                for n, d in ((b"TYPE", b"lnrk"), (b"DATA", b""), (b"KBAG", os.urandom(56)), (b"SHSH", os.urandom(128))))
+open(out + "/template.img3", "wb").write(struct.pack("<4sIII4s", b"3gmI", 20 + len(tags), len(tags), 0, b"lnrk") + tags)
+PY
+    disk="$out/nerves.img"
+    flow() { "$out/test_boot_flow" "$disk" "$out/template.img3" "$out/kernelcache"; }
+    expect() { # decision, boot image that must be inside the container
+        got=$(flow)
+        [ "$got" = "$1" ] || { echo "boot flow: expected '$1', got '$got'" >&2; exit 1; }
+        python3 - "$root" "$out" "$2" <<'PY'
+import sys
+root, out, image = sys.argv[1:4]
+sys.path.insert(0, root + "/ios/bootchain")
+from img3pack import pack_plain
+payload = open(image, "rb").read()[512:]
+assert open(out + "/kernelcache", "rb").read() == pack_plain(open(out + "/template.img3", "rb").read(), payload)
+PY
+    }
+    ops() { fwup -a -q -d "$disk" -i "$out/ops.fw" -t "$1"; }
+    fwup -a -q -d "$disk" -i "$out/fw1.fw" -t complete
+    expect "a start" "$out/boot1.img"
+    fwup -a -q -d "$disk" -i "$out/fw2.fw" -t upgrade
+    expect "b trial" "$out/boot2.img"
+    expect "a reverted" "$out/boot1.img"
+    expect "a start" "$out/boot1.img"
+    fwup -a -q -d "$disk" -i "$out/fw2.fw" -t upgrade
+    expect "b trial" "$out/boot2.img"
+    ops validate
+    expect "b start" "$out/boot2.img"
+    fwup -a -q -d "$disk" -i "$out/fw1.fw" -t upgrade
+    expect "a trial" "$out/boot1.img"
+    expect "b reverted" "$out/boot2.img"
+    echo "boot flow: install, upgrade, trial, revert and validation agree between fwup and the launcher"
+fi
+
+# The initramfs's own scripts and programs under ARM emulation, when the
+# system has been built and this computer can run ARM programs.
+images=$(ls -d "$root"/.nerves/artifacts/nerves_system_ipad2-portable-*/images 2>/dev/null | head -n 1)
+if [ -s "${images:-}/initramfs.gz" ] && [ -e /proc/sys/fs/binfmt_misc/qemu-arm ] && unshare -r true 2>/dev/null; then
+    "$root/test/initramfs.sh" "$images"
+else
+    echo "initramfs: skipped (needs a built system, qemu-arm in binfmt_misc and user namespaces)"
 fi

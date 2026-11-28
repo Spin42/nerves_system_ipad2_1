@@ -33,6 +33,11 @@ static void entry(unsigned char *e, unsigned char tag, unsigned long long first,
     put(e + 40, last, 8);
     for (unsigned i = 0; name[i]; ++i) e[56 + 2 * i] = (unsigned char)name[i];
 }
+/* The disk the synthetic tables describe. LwVM keeps the backup entry array
+ * two sectors before the backup header. */
+static unsigned long long disk_sectors = 1947655;
+#define GPT_BACKUP_HEADER (disk_sectors - 1)
+#define GPT_BACKUP_ENTRIES (disk_sectors - 3)
 static void header(unsigned char *h, unsigned long long self, unsigned long long alt, unsigned long long entries,
                    unsigned count)
 {
@@ -62,7 +67,9 @@ static void stock(unsigned long long data_last)
     header(bh, GPT_BACKUP_HEADER, GPT_PRIMARY_HEADER, GPT_BACKUP_ENTRIES, 2);
 }
 
-int main(int argc, char **argv)
+/* Everything below holds for any disk size: nothing in the planner depends
+ * on one. */
+static void synthetic(void)
 {
     static struct gpt_plan plan;
     struct gpt_table table;
@@ -150,8 +157,44 @@ int main(int argc, char **argv)
     header(ph, GPT_PRIMARY_HEADER, GPT_BACKUP_HEADER, GPT_PRIMARY_ENTRIES, 3);
     header(bh, GPT_BACKUP_HEADER, GPT_PRIMARY_HEADER, GPT_BACKUP_ENTRIES, 3);
     assert(gpt_plan_append(ph, pe, be, bh, &request, &plan) == GPT_BAD_ENTRIES);
-    puts("synthetic tables: plan and re-read with 0 to 9 other partitions, 2,340 single-bit rejections, "
-         "request and layout limits passed");
+
+    /* The backup copies are found through the headers. */
+    stock(aligned_last);
+    assert(gpt_backup_header_sector(ph, disk_sectors) == disk_sectors - 1);
+    assert(gpt_backup_header_sector(ph, disk_sectors + 1) == 0);
+    assert(gpt_backup_header_sector(bh, disk_sectors) == 0);
+    assert(gpt_backup_entries_sector(bh) == disk_sectors - 3);
+    assert(gpt_backup_entries_sector(ph) == 0);
+    /* A partition is found by name, whatever its number. */
+    assert(gpt_find(ph, pe, "Data") == 2 && gpt_find(ph, pe, "System") == 1 && gpt_find(ph, pe, "Nerves") == 0);
+    assert(gpt_plan_append(ph, pe, be, bh, &request, &plan) == GPT_OK);
+    assert(gpt_find(plan.primary_header, plan.primary_entries, "Nerves") == 3);
+    stock(low_last);
+    entry(pe + 2 * GPT_ENTRY, 3, low_last + 1, low_last + GPT_CHUNK_SECTORS, "Linux");
+    memcpy(be, pe, sizeof(be));
+    header(ph, GPT_PRIMARY_HEADER, GPT_BACKUP_HEADER, GPT_PRIMARY_ENTRIES, 3);
+    header(bh, GPT_BACKUP_HEADER, GPT_PRIMARY_HEADER, GPT_BACKUP_ENTRIES, 3);
+    assert(gpt_plan_append(ph, pe, be, bh, &request, &plan) == GPT_OK);
+    assert(gpt_find(plan.primary_header, plan.primary_entries, "Nerves") == 4);
+    plan.primary_entries[5] ^= 1;
+    assert(gpt_find(plan.primary_header, plan.primary_entries, "Nerves") == 0);
+}
+
+int main(int argc, char **argv)
+{
+    static struct gpt_plan plan;
+    struct gpt_table table;
+    struct gpt_request request = {.name = "Nerves"};
+    memcpy(request.type_guid, LINUX_TYPE, 16);
+    /* 16, 32 and 64 GB of 8192-byte sectors, as LwVM presents them. */
+    static const unsigned long long sizes[] = {1947655, 3895311, 7790623};
+    for (unsigned i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
+        disk_sectors = sizes[i];
+        synthetic();
+    }
+    disk_sectors = sizes[0];
+    puts("synthetic tables on three disk sizes: plan and re-read with 0 to 9 other partitions, single-bit "
+         "rejections, lookup by name, request and layout limits passed");
 
     if (argc == 2) {
         /* Order in the file: backup entries, backup header, primary header, primary entries. */

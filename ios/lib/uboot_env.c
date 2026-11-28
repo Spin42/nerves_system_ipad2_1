@@ -64,25 +64,40 @@ const char *uboot_env_get(const unsigned char *env, unsigned long size, const ch
     return 0;
 }
 
-int uboot_env_add(unsigned char *env, unsigned long size, const char *name, const char *value)
+int uboot_env_set(unsigned char *env, unsigned long size, const char *name, const char *value)
 {
-    unsigned long at, n = text_length(name), v = text_length(value), i;
+    unsigned long end, at, n = text_length(name), v = text_length(value), i, old = 0, old_length = 0;
+    const char *current;
     unsigned crc;
-    if (!n || !uboot_env_valid(env, size) || uboot_env_get(env, size, name))
+    if (!n || !uboot_env_valid(env, size))
         return -1;
     for (i = 0; i < n; ++i)
         if (name[i] == '=')
             return -1;
-    at = list_end(env, size);
-    if (size - at < n + v + 3)
+    end = list_end(env, size);
+    current = uboot_env_get(env, size, name);
+    if (current) {
+        old = (unsigned long)(current - (const char *)env) - n - 1;
+        old_length = n + 1 + text_length(current) + 1;
+    }
+    if (size - (end - old_length) < n + v + 3)
         return -1;
+    if (current) {
+        for (i = old + old_length; i < end; ++i)
+            env[i - old_length] = env[i];
+        end -= old_length;
+    }
+    at = end;
     for (i = 0; i < n; ++i)
         env[at++] = (unsigned char)name[i];
     env[at++] = '=';
     for (i = 0; i < v; ++i)
         env[at++] = (unsigned char)value[i];
     env[at++] = 0;
-    env[at] = 0;
+    env[at++] = 0;
+    /* Bytes left over from a longer earlier list are not part of the list. */
+    for (; at < end + old_length && at < size; ++at)
+        env[at] = 0xff;
     crc = uboot_env_crc32(env + 4, size - 4);
     env[0] = crc & 0xff;
     env[1] = crc >> 8 & 0xff;

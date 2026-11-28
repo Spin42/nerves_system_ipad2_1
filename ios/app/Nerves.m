@@ -85,9 +85,21 @@ static id color(float r,float g,float b) {return [C("UIColor") colorWithRed:r gr
         char *env[]={"PATH=/usr/bin:/bin:/usr/sbin:/sbin",0};
         execve("/usr/libexec/nerves-ipad2-helper",args,env);_exit(127);
     }
+    /* The helper's exit status: 0 ready, 10 ready after installing the slot's
+     * kernel, 80 no firmware on the Nerves disk. */
     int result=0;
-    if(waitpid(check,&result,0)!=check||result!=0){
-        [status setText:S("The boot files could not be verified.\nReinstall the Nerves package.")];return;
+    if(waitpid(check,&result,0)!=check||(result&0x7f)){
+        [status setText:S("The boot helper stopped unexpectedly. Try again.")];return;
+    }
+    int code=(result>>8)&0xff;
+    if(code==80){
+        [status setText:S("No firmware is installed yet.\nInstall one from your computer;\nsee the README.")];return;
+    }
+    if(code==75){
+        [status setText:S("The Nerves partition is missing.\nRestart the iPad once after\ninstalling the package.")];return;
+    }
+    if(code!=0&&code!=10){
+        [status setText:S("Nerves cannot start.\nRun the helper's check over SSH\nfor the reason.")];return;
     }
     int child=fork();
     if(child<0) {[status setText:S("Could not start the boot helper. Try again.")];return;}
@@ -97,7 +109,10 @@ static id color(float r,float g,float b) {return [C("UIColor") colorWithRed:r gr
         execve("/usr/libexec/nerves-ipad2-helper",args,env);_exit(127);
     }
     [button setEnabled:0]; [button setTitle:S("Starting Nerves…") forState:0];
-    [status setText:S("The screen will go dark.\nNerves starts by itself in about 20 seconds.")];
+    if(code==10)
+        [status setText:S("Installing this firmware's kernel.\nThe screen goes dark in about a minute,\nthen Nerves starts by itself.")];
+    else
+        [status setText:S("The screen will go dark.\nNerves starts by itself in about 20 seconds.")];
 }
 @end
 int main(int argc,char **argv){

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Derive the Apple-side boot files from Apple's own restore image:
+#
+#   build/bootchain/iBEC.upgrade               the 8.4.1 iBEC with signature
+#                                              checks off, patched to load
+#                                              /kernelcache from System
+#   build/bootchain/DeviceTree.k93ap.img3.dec  the device tree iBEC requires
+#
+# Both contain Apple's code and must not be redistributed; that is why this
+# runs on your computer, from an IPSW you download from Apple yourself.
+#
+# Inputs (environment, or the same names in ./local.conf):
+#   IPSW             iPad2,1_8.4.1_12H321_Restore.ipsw
+#   IBOOT32PATCHER   the iBoot32Patcher program
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+[ ! -f local.conf ] || . ./local.conf
+: "${IPSW:?set IPSW to the iPad2,1 8.4.1 restore image}"
+: "${IBOOT32PATCHER:?set IBOOT32PATCHER to the iBoot32Patcher program}"
+out=${BOOTCHAIN:-$root/build/bootchain}
+mkdir -p "$out"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 ios/bootchain/extract.py "$IPSW" "$work"
+"$IBOOT32PATCHER" "$work/iBEC.k93.RELEASE.dfu.dec" "$work/iBEC.sigpatched" > "$work/patcher.log" ||
+    { cat "$work/patcher.log" >&2; exit 1; }
+python3 ios/bootchain/patch-ibec-upgrade.py "$work/iBEC.sigpatched" "$out/iBEC.upgrade" > "$work/upgrade.log" ||
+    { cat "$work/upgrade.log" >&2; exit 1; }
+cp "$work/DeviceTree.k93ap.img3.dec" "$out/"
+(cd "$out" && sha256sum iBEC.upgrade DeviceTree.k93ap.img3.dec)

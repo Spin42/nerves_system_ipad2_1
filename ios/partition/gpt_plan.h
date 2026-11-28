@@ -16,13 +16,26 @@ enum {
     GPT_CHUNK_BIAS = 4,
 };
 
-/* The only disk this tool is validated for: iPad2,1 (K93AP), 16 GB,
- * PPN package 020076P, as iOS 9.3.5 presents it on /dev/rdisk0s1. */
-#define GPT_DISK_SECTORS 1947655ULL
+/* iOS keeps the primary header and entry array in sectors 1 and 2. Where
+ * the backup copies are depends on the size of the disk and is read from
+ * the headers. */
 #define GPT_PRIMARY_HEADER 1ULL
 #define GPT_PRIMARY_ENTRIES 2ULL
-#define GPT_BACKUP_ENTRIES 1947652ULL
-#define GPT_BACKUP_HEADER 1947654ULL
+
+/* The sector of the backup header, from the primary header of a disk of
+ * disk_sectors sectors; 0 if the header is not a valid one for that disk. */
+unsigned long long gpt_backup_header_sector(const unsigned char primary_header[GPT_SECTOR],
+                                            unsigned long long disk_sectors);
+
+/* The sector of the backup entry array, from the backup header; 0 if that
+ * header is not valid. */
+unsigned long long gpt_backup_entries_sector(const unsigned char backup_header[GPT_SECTOR]);
+
+/* The number, from 1, of the partition with this name, using the primary
+ * copy alone; 0 if there is none or the table is not valid. iOS names the
+ * partition's device with that number. */
+unsigned gpt_find(const unsigned char primary_header[GPT_SECTOR], const unsigned char primary_entries[GPT_SECTOR],
+                  const char *name);
 
 struct gpt_entry_view {
     unsigned long long first, last; /* LBA, inclusive */
@@ -47,7 +60,8 @@ enum gpt_error {
     GPT_NOT_ALIGNED,     /* the Data partition does not end on a chunk edge */
 };
 
-/* Validate both headers and both entry arrays and describe the table. */
+/* Validate both headers and both entry arrays against each other and
+ * describe the table. */
 enum gpt_error gpt_read(const unsigned char primary_header[GPT_SECTOR],
                         const unsigned char primary_entries[GPT_SECTOR],
                         const unsigned char backup_entries[GPT_SECTOR],

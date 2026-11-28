@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* nerves-partition: make room for Nerves on an iPad2,1 running iOS 9.3.5.
  *
- *   nerves-partition status              describe the disk; writes nothing
+ *   nerves-partition status              describe the disk and name the
+ *                                        partition's device; writes nothing
  *   nerves-partition plan [MiB]          show what "ensure" would do; writes nothing
  *   nerves-partition ensure [MiB] --yes  shrink Data and add the partition if absent
  *
@@ -40,7 +41,9 @@ extern int *__error(void);
 
 static const unsigned char LINUX_FILESYSTEM[16] = {0xaf, 0x3d, 0xc6, 0x0f, 0x83, 0x84, 0x72, 0x47,
                                                    0x8e, 0x79, 0x3d, 0x69, 0xd8, 0x47, 0x7d, 0xe4};
-static const u64 SECTORS[4] = {GPT_BACKUP_ENTRIES, GPT_BACKUP_HEADER, GPT_PRIMARY_HEADER, GPT_PRIMARY_ENTRIES};
+/* Backup entries, backup header, primary header, primary entries: the order
+ * in which a new table is written. The backup positions depend on the disk. */
+static u64 SECTORS[4] = {0, 0, GPT_PRIMARY_HEADER, GPT_PRIMARY_ENTRIES};
 static unsigned char before[4][GPT_SECTOR], check[GPT_SECTOR];
 static struct gpt_plan plan;
 
@@ -59,22 +62,39 @@ static int supported_device(void)
 }
 
 /* Sectors in write order: backup entries, backup header, primary header, primary entries. */
+static int read_sector(int fd, unsigned char *sector, u64 number)
+{
+    if (pread(fd, sector, GPT_SECTOR, (long long)(number * GPT_SECTOR)) == GPT_SECTOR)
+        return 1;
+    printf("cannot read GPT sector %llu (errno %d)\n", number, *__error());
+    return 0;
+}
+
+/* Reads the four GPT sectors, finding the backup copies through the headers. */
 static int read_table(int fd)
 {
     unsigned size = 0;
     u64 count = 0;
-    if (ioctl(fd, DKIOCGETBLOCKSIZE, &size) || ioctl(fd, DKIOCGETBLOCKCOUNT, &count) ||
-        size != GPT_SECTOR || count != GPT_DISK_SECTORS) {
-        printf("unsupported: %s has %llu sectors of %u bytes; expected %llu of %u (16 GB iPad2,1)\n",
-               DISK, count, size, GPT_DISK_SECTORS, GPT_SECTOR);
+    if (ioctl(fd, DKIOCGETBLOCKSIZE, &size) || ioctl(fd, DKIOCGETBLOCKCOUNT, &count) || size != GPT_SECTOR) {
+        printf("unsupported: %s has %llu sectors of %u bytes; expected %u-byte sectors\n", DISK, count, size,
+               GPT_SECTOR);
         return 0;
     }
-    for (unsigned i = 0; i < 4; ++i)
-        if (pread(fd, before[i], GPT_SECTOR, (long long)(SECTORS[i] * GPT_SECTOR)) != GPT_SECTOR) {
-            printf("cannot read GPT sector %llu (errno %d)\n", SECTORS[i], *__error());
-            return 0;
-        }
-    return 1;
+    if (!read_sector(fd, before[2], GPT_PRIMARY_HEADER) || !read_sector(fd, before[3], GPT_PRIMARY_ENTRIES))
+        return 0;
+    SECTORS[1] = gpt_backup_header_sector(before[2], count);
+    if (!SECTORS[1]) {
+        printf("unexpected: sector 1 does not hold a partition table for a disk of %llu sectors\n", count);
+        return 0;
+    }
+    if (!read_sector(fd, before[1], SECTORS[1]))
+        return 0;
+    SECTORS[0] = gpt_backup_entries_sector(before[1]);
+    if (!SECTORS[0]) {
+        printf("unexpected: the backup partition table header is not valid\n");
+        return 0;
+    }
+    return read_sector(fd, before[0], SECTORS[0]);
 }
 
 struct hfs_size {
@@ -153,6 +173,8 @@ int main(int argc, char **argv)
     for (unsigned i = 0; i < table.entries; ++i)
         if (!strcmp(table.entry[i].name, PARTITION_NAME)) {
             printf("present: the %s partition already exists\n", PARTITION_NAME);
+            /* iOS names the partitions of this disk in table order. */
+            printf("device: %ss%u\n", DISK, i + 1);
             return 0;
         }
     if (status) {
