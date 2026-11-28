@@ -1,93 +1,255 @@
 # Design
 
-## Boot chain
+How Nerves starts and runs on an iPad2,1, and where each piece lives in this
+repository.
 
-```
-iOS 9.3.5 -> Nerves.app -> setuid helper -> kloader -> patched iBEC
-          -> kernel + initramfs from the iOS System partition (stage 1)
-          -> Nerves kernel and root filesystem from the Nerves partition
-```
+## The boot chain
 
-The helper verifies the model, the build and the SHA-256 of every boot file,
-schedules real-time-clock wakes and runs kloader. kloader takes over on the
-first wake after it puts the system to sleep, so nobody has to press Home.
+The iPad's boot ROM and iBoot only start software signed by Apple, so Linux
+is started from a running, jailbroken iOS:
 
-iBEC loads one fixed path, `/kernelcache`, from the iOS System partition.
-Linux cannot write that partition. The stage-1 kernel is therefore fixed by
-the installed package, and everything a firmware update may replace has to
-live on the Nerves partition.
+1. **The launcher** (`ios/app`) is a home-screen app with one button. It runs
+   the root helper.
+2. **The helper** (`ios/helper`, setuid root) does what a boot loader would:
+   it reads the firmware environment on the Nerves disk, decides which slot
+   to start, and makes sure `/kernelcache` on the iOS System volume holds
+   that slot's kernel. It then schedules a few real-time-clock wakes and runs
+   kloader.
+3. **kloader** puts iOS to sleep and, on wake, starts **iBEC**, Apple's
+   second-stage loader from iOS 8.4.1, with signature checks removed and one
+   change of behaviour: instead of iOS, it loads `/kernelcache`, `/ramdisk`
+   and `/devicetree` from the System volume (`ios/bootchain`,
+   `scripts/build-bootchain`).
+4. `/kernelcache` is an img3 container whose payload is a Mach-O with one
+   segment: **the bundle**, loaded at 0x80000000. The bundle starts with a
+   small trampoline (`boot/loader`) that copies the initramfs to its place
+   and jumps to the Linux kernel that follows it.
+5. **The initramfs** (`initramfs/init`) takes the flash controller over from
+   the state iBoot leaves it in, loads the flash driver, mounts the active
+   slot's root filesystem and hands over to it.
+6. **erlinit** starts the Erlang VM, as on any Nerves system.
 
-## Storage
+A restart always goes through Apple's boot ROM, so it returns to iOS. The
+kernel's restart handler triggers the hardware watchdog to get there.
 
-Flash is shared with iOS through Apple's translation layer. Nerves gets its
-own LwVM partition, `Nerves`, carved from the end of Data by the package
-installer. A Linux driver for this flash package (K93 PPN, developed in the
-`ipad2` research project) exposes that partition as a block device.
+### Why the helper chooses the slot
 
-Planned layout inside the 1 GiB partition, written by `fwup`:
+The usual place for slot logic is a boot loader such as U-Boot. Here the only
+loader is iBEC, which knows nothing about firmware slots, and the first code
+of ours that runs is already the kernel. Two designs were tried:
 
-| Area | Size | Content |
-| --- | --- | --- |
-| Boot state | 1 MiB | Active slot and validation flag (U-Boot environment format, for Nerves tooling) |
-| boot-a, boot-b | 32 MiB each | Kernel, device tree, initramfs |
-| rootfs-a, rootfs-b | 192 MiB each | Read-only squashfs |
-| Application data | remainder, about 570 MiB | Writable filesystem |
+- a small loader kernel that reads the slots and starts the chosen kernel
+  with `kexec`. It works on this hardware, but boots two kernels on every
+  start and needs two copies of the flash driver;
+- **the helper reads the Nerves disk from iOS** and gives iBEC the chosen
+  slot's kernel directly. This is what is implemented: one kernel per start,
+  and the iOS package contains no Linux at all.
 
-A read-only root suits this flash: the driver's slow paths are all on writes.
+The cost is that a firmware's kernel is copied to the iOS System volume on
+the first start after it changes. iBEC reads that volume without replaying
+its journal, so the helper syncs, waits 40 seconds and syncs again before it
+trusts the new file; that start takes about a minute longer.
 
-## A/B slots that include the kernel
+## The Nerves disk
 
-Requirement: a firmware update replaces the kernel as well as the root
-filesystem, with rollback.
+Installing the package shrinks the iOS Data partition by 1 GiB and adds a
+partition named `Nerves` to the partition table that iOS manages
+(`ios/partition`). Inside that partition, in 512-byte blocks:
 
-Plan: the stage-1 kernel acts as the boot loader. Its initramfs reads the boot
-state, loads the active slot's kernel from `boot-a` or `boot-b` and starts it
-with kexec. A slot that never marks itself valid is abandoned on the next
-start.
+| Offset | Size | Contents |
+|---|---|---|
+| 0 | 1 block | MBR, never rewritten after installation |
+| 1 MiB | 128 KiB | firmware environment, in U-Boot's format |
+| 2 MiB | up to 32 MiB | boot image of slot A (no filesystem) |
+| 34 MiB | up to 32 MiB | boot image of slot B |
+| 66 MiB | 192 MiB | partition 1: root filesystem A (squashfs) |
+| 258 MiB | 192 MiB | partition 2: root filesystem B |
+| 450 MiB | 574 MiB | partition 3: application data (ext4, `/root`) |
 
-Unknowns, in the order they will be tested:
+`fwup_include/fwup-common.conf` defines the layout. Linux sees the disk as
+`/dev/k93nerves` with partitions `k93nerves1` to `k93nerves3`; iOS sees it as
+`/dev/disk0s1sN`.
 
-1. Whether kexec works on this SoC at all (interrupt controller, second CPU,
-   USB). First test: kexec the same kernel into a RAM system with the flash
-   driver not loaded.
-2. Handing the flash controller from the stage-1 kernel to the slot kernel.
-   Today's driver takes it from the state iBEC leaves, through a preparation
-   that is deliberately not repeatable.
+### A slot's boot image
 
-Fallback if kexec is not workable: every start passes through iOS, and the
-helper runs as root there. A firmware update stages the new kernel in a raw
-area of the Nerves partition; on the next launch the helper verifies it,
-installs it as `/kernelcache`, syncs twice 40 s apart (iBEC does not replay
-the HFS+ journal), then boots.
+`boot/make-boot-image.py` builds `boot.img` when the system is built:
 
-## Phases
+- a 512-byte header: `NIPB`, format version 1, payload length, SHA-256 of
+  the payload;
+- the payload: the bundle (trampoline, kernel, device tree, initramfs) as a
+  Mach-O in Apple's `complzss` wrapper, with every byte stored as a literal.
 
-| Phase | Content | State |
-| --- | --- | --- |
-| 1 | iOS package: app, helper, partition tool, build script | Builds; device run pending |
-| 2 | Kernel build owned by this repository; flash driver as a module in the initramfs; partition tables on the block device; select the partition by name | Not started |
-| 3 | kexec feasibility, then slot selection and revert | Not started |
-| 4 | `nerves_system_ipad2` proper: `mix.exs`, `nerves_defconfig`, `fwup.conf`, `erlinit`, VintageNet over USB and Wi-Fi | Not started |
-| 5 | First install path: `fwup` over SSH from the RAM fallback system | Not started |
+The payload needs no further processing: the helper checks its hash and puts
+it into an img3 container built from a template that
+`scripts/build-ios-package` derives from the IPSW's own kernel image.
 
-## Known limits carried over from the flash driver
+### The firmware environment
 
-- No physical power cut has been tested; only resets with the flash powered.
-- Block rollover and collection stall writes for one to four seconds.
-- Reads run at about half of iOS's speed.
-- iOS occasionally needs two start attempts and has once needed a forced
-  restart.
+The variables that carry the slot state:
 
-## Other partitions on the disk
+| Variable | Meaning |
+|---|---|
+| `nerves_fw_active` | `a` or `b`: the slot to start |
+| `<slot>.nerves_fw_validated` | `1` once that slot's firmware has declared itself good; `0` after an upgrade |
+| `nerves_fw_booted` | `0` after an upgrade, `1` once the upgraded slot has been started |
+| `<slot>.ipad2_boot_block` | where that slot's boot image starts on the disk |
+| `nerves_serial_number` | the iPad's serial number, written by the helper |
+| `ipad2_deadman` | optional: restart this many seconds after the kernel starts; killing its `sleep` process cancels it for that start |
 
-The planner shrinks the second partition, Data, and appends one entry for the
-released range. It does not care what else is on the disk. Two layouts have
-had their resulting LwVM header run through Apple's own LwVM validator in
-emulation: `System, Data` gaining a third partition, and `System, Data, Linux`
-gaining `Nerves` as a fourth. In both, only the partition count, the checksum,
-Data's end, the new entry and the ownership of the moved 16 MiB chunks change.
-Apple's validator does not examine chunk ownership; the flash driver's own
-parser does.
-The second of these has also been applied to a device: the header iOS wrote
-was byte-identical to the validated one apart from the generated partition
-GUID.
+Three programs read them and must agree: `fwup` (`fwup.conf`,
+`fwup-ops.conf`), the helper on iOS (`ios/lib`), and the initramfs
+(`fw_printenv`). `scripts/test` runs the first two against each other on a
+disk image.
+
+### Trial and revert
+
+An upgrade writes the inactive slot, makes it active, and marks it
+unvalidated. The rule the helper applies at each start (`ios/lib/slot.c`):
+
+- the active slot is validated: start it;
+- it is unvalidated and has not been started yet: record the start
+  (`nerves_fw_booted=1`) and start it. This is its trial;
+- it is unvalidated and was already started: make the other slot active
+  again, if that one is validated, and start that.
+
+Firmware validates itself with `Nerves.Runtime.validate_firmware/0`; the
+example leaves that to `nerves_runtime`'s startup guard, which does it once
+all applications have started. `Nerves.Runtime.revert/0` and
+`Nerves.Runtime.FwupOps.status/0` work as on other systems.
+
+## What is and is not specific to one iPad
+
+Discovered on each iPad, never assumed:
+
+- **Where the Nerves partition is.** The partition tool, the helper and the
+  flash driver each find it by its name in the partition table. Its number
+  and position differ between iPads: third on a stock table, later if other
+  partitions were added.
+- **The size of the disk.** The partition tool reads it from the device and
+  finds the backup partition table through the headers. The planner is
+  tested on tables for 16, 32 and 64 GB disks.
+- **Other partitions.** Only Data, the second partition, is shrunk; every
+  other entry is carried over unchanged.
+- **The serial number**, and from it the host name.
+- **The firmware's layout.** The helper learns where a slot's boot image is
+  from the firmware environment, not from a constant.
+
+Fixed by design:
+
+- The Nerves partition is 1 GiB, and the layout inside it is the one in
+  `fwup_include/fwup-common.conf`.
+- The model and iOS build: iPad2,1 on 13G36. The iBEC patch, the device tree
+  and the kernel's platform code are for this board.
+
+Limits that are not by choice:
+
+- **The flash driver supports one flash package**, the one whose PPN
+  controller firmware identifies as `020076P`. Its geometry is built into
+  the driver. On another package the driver finds no valid flash layout and
+  stops without writing; the iPad shows the reason and returns to iOS.
+  Apple fitted flash from several manufacturers, so an iPad2,1 of the same
+  capacity may still differ.
+- **All iPads present the same USB network addresses**, because they come
+  from the kernel command line in the firmware. Connect one at a time to a
+  computer, or change `g_cdc.host_addr` and `g_cdc.dev_addr` in
+  `dts/k93ap.dts` per device.
+- Everything has been run on one iPad.
+
+## The flash driver
+
+`packages/k93-nand` holds the block driver for the iPad's PPN NAND through
+Apple's own on-flash formats (VFL, the FTL's checkpoints and index, and the
+LwVM partition map), so that iOS and Linux share one flash without
+reformatting it. It came out of reverse engineering and has these properties
+and limits:
+
+- It attaches one LwVM partition per load, chosen by name.
+- Every programmed page is read back and compared before a write is
+  acknowledged.
+- Sequential reads are about half as fast as iOS's; a durable 4 KiB write
+  takes about 22 ms, against about 15 ms on iOS.
+- It has survived repeated forced restarts during writes without losing
+  acknowledged data. It has **not** been tested against a real power cut
+  (the battery cannot easily be disconnected).
+- It is not suitable for anything you cannot afford to lose.
+
+The six modules in `packages/k93-nand/src/prepare` take the controller over
+from iBoot once per power-on. Each checks the controller's state, makes one
+bounded change and reports it; `k93-prepare` loads them in order and stops
+at the first unexpected report. Nothing is retried.
+
+One kernel option matters: with suspend support (`CONFIG_SUSPEND`) enabled,
+the driver fails to initialise. The configuration leaves it off.
+
+## The USB port
+
+The kernel's built-in `g_cdc` gadget offers a network function and a serial
+function on the dock connector's USB port. Two things about it are specific
+to this hardware:
+
+- iBoot leaves the port in its own state, so the initramfs disconnects and
+  reconnects it once to make the host enumerate the Linux gadget.
+- **Something must always read the serial function.** Hosts probe new USB
+  serial ports; data left unread on the iPad stalls the gadget's receive
+  path, and the network function stops receiving with it. The initramfs
+  drains the port, and so does `rootfs_overlay/usr/sbin/ipad2-pre-run` once
+  Nerves runs. The cause in the USB controller driver is not fixed.
+
+The network function is configured with `VintageNetDirect` in the example,
+so the iPad hands the computer an address.
+
+## Other hardware notes
+
+- **Watchdog.** The SoC's watchdog block has one free-running 24 MHz counter
+  and a compare register. The counter is also the system clocksource, so the
+  watchdog driver (`linux/0002-…`) never writes it and moves the compare
+  value instead. Its timeout is limited to 170 seconds by the counter's
+  period.
+- **Entropy.** The SoC has no hardware random number generator driver.
+  `rngd` runs before the Erlang VM so that loading the crypto NIF does not
+  block.
+- **Serial console.** The dock connector's UART carries kernel messages
+  (115200 baud) at warning level and above.
+
+## What has been checked on an iPad
+
+On one iPad2,1 (16 GB, iOS 9.3.5), as of 2026-11-28, with the boot chain
+described here:
+
+- `scripts/install`: the launcher package over an earlier version, and the
+  firmware written to the Nerves disk and read back;
+- starts from the helper to an IEx prompt with USB networking, DHCP to the
+  computer, SSH by address and by `nerves-XXXX.local`: about 35 seconds, or
+  about 100 seconds on the first start after a kernel change;
+- a firmware upload over SSH into the other slot, followed by the helper
+  recording the trial, installing that slot's kernel and starting it, and
+  the firmware validating itself;
+- the helper reverting a trial that was used without validating (the state
+  was set from iOS rather than produced by a crash);
+- the serial number reaching Nerves, and `/dev/watchdog0` present.
+
+Checked earlier on the same iPad with a previous boot chain and the same
+kernel drivers: partition creation by the package with iOS continuing to
+work, the watchdog restarting the iPad when the heartbeat stops, and
+repeated forced restarts during writes without loss of acknowledged data.
+
+Not checked: any other iPad, a real power cut during a write, long-term
+wear, and everything listed as untested in the README.
+
+## Provenance
+
+Files derived from [Project Cascadia](https://github.com/Project-Cascadia)'s
+`devices/a5` tree, GPL-2.0:
+
+- `linux/0001-…patch`: the kernel's Apple A5 platform code and drivers
+- `dts/k93ap.dts`: the device tree, with a different command line
+- `boot/loader/`: the trampoline
+- `ios/bootchain/patch-ibec-upgrade.py`, `ios/bootchain/img3pack.py`: the
+  iBEC patch and the img3 packer
+
+Written for this project: everything else, including the flash driver, the
+watchdog driver, the initramfs, the iOS programs and the firmware layout.
+
+No file in this repository contains Apple's code. `scripts/build-bootchain`
+derives iBEC and the device tree from an IPSW that the user downloads from
+Apple, using the published firmware keys for that build.

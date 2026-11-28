@@ -1,6 +1,14 @@
-# Copy to local.conf and adjust. These point at tools and boot files that are
-# not part of this repository.
-BOOT_ASSETS=$HOME/Projects/ipad2/build/k93-nand-root/pcless
-KLOADER=$HOME/Projects/ipad2/vendor/Legacy-iOS-Kit/resources/kloader/kloader
-IOS_LD=$HOME/Projects/ipad2/build/cctools/bin/arm-apple-darwin11-ld
-LDID=$HOME/Projects/ipad2/vendor/Legacy-iOS-Kit/bin/linux/x86_64/ldid
+# Copy to local.conf and adjust. These point at downloads and tools that are
+# not part of this repository; see "What you need" in the README.
+
+# Apple's restore image for the iPad2,1, iOS 8.4.1
+IPSW=$HOME/Downloads/iPad2,1_8.4.1_12H321_Restore.ipsw
+# The iBoot32Patcher program
+IBOOT32PATCHER=$HOME/src/iBoot32Patcher/iBoot32Patcher
+# kloader, from Legacy-iOS-Kit's resources directory
+KLOADER=$HOME/src/Legacy-iOS-Kit/resources/kloader
+# ld64 for arm-apple-darwin (cctools-port) and ldid
+IOS_LD=$HOME/cctools/bin/arm-apple-darwin11-ld
+LDID=$HOME/bin/ldid
+# Where scripts/build-bootchain puts Apple's boot files (default shown)
+#BOOTCHAIN=build/bootchain
