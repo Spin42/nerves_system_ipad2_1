@@ -82,6 +82,7 @@ defmodule NervesSystemIpad21.MixProject do
   defp docs do
     [
       extras: ["README.md", "CHANGELOG.md"],
+      assets: %{"docs/images" => "docs/images"},
       main: "readme",
       source_ref: "v#{@version}",
       source_url: @source_url
