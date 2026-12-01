@@ -13,7 +13,14 @@
  *
  * Exit status: 0 done or already present, 2 usage, 10 unsupported device,
  * 11 unexpected disk layout, 12 not enough free space, 13 the HFS resize
- * failed (nothing else was changed), 14 the GPT update failed part-way. */
+ * failed (nothing else was changed), 14 the GPT update failed part-way,
+ * 16 unsupported flash (nothing was read or changed).
+ *
+ * Every command first checks that the flash is the one this system supports
+ * (ios/lib/flash_profile.h); on any other it stops before it opens the
+ * disk. */
+#include "flash_check.h"
+#include "flash_profile.h"
 #include "gpt_plan.h"
 
 typedef unsigned long long u64;
@@ -152,6 +159,18 @@ int main(int argc, char **argv)
     }
     if (!supported_device())
         return 10;
+    {
+        static char flash[FLASH_TEXT_MAX];
+        char why[256];
+        if (flash_read(flash, sizeof(flash))) {
+            printf("iOS does not describe its flash (no IOFlashStorageDevice); nothing was done\n");
+            return 16;
+        }
+        if (flash_check(flash, FLASH_PROFILE, why, sizeof(why))) {
+            printf("this iPad's flash is not the one this system supports; nothing was done\n%s\n", why);
+            return 16;
+        }
+    }
     /* iOS refuses a plain read-write open of this in-use device (EBUSY);
      * it grants one that takes a shared lock. */
     fd = open(DISK, ensure ? O_RDWR_SHLOCK : 0);

@@ -5,6 +5,11 @@
  *   check  report what "boot" would do; writes nothing
  *   boot   choose the firmware slot, put its kernel where iBEC loads it,
  *          schedule wakes and hand over to kloader
+ *   flash  print the flash as iOS reports it, and whether it is supported
+ *
+ * Before it opens any disk, the helper checks that the flash is the one this
+ * system supports (ios/lib/flash_profile.h): on any other it stops, having
+ * written nothing.
  *
  * The Nerves disk carries a firmware environment and, per slot, a boot image
  * (kernel, device tree and initramfs, see boot/make-boot-image.py). This
@@ -14,9 +19,12 @@
  * iPad's serial number, which Linux cannot read here.
  *
  * Exit status of check: 0 ready, 10 ready after installing the slot's kernel
- * (about a minute longer), 80 no firmware installed, anything else an error.
+ * (about a minute longer), 77 unsupported flash, 80 no firmware installed,
+ * anything else an error.
  * Installed setuid root; accepts nothing else. */
 #include "bootimage.h"
+#include "flash_check.h"
+#include "flash_profile.h"
 #include "gpt_plan.h"
 #include "img3.h"
 #include "slot.h"
@@ -265,6 +273,23 @@ static int schedule_wakes(void)
     return scheduled;
 }
 
+static char flash_text[FLASH_TEXT_MAX];
+
+/* 1 when iOS reports the supported flash; else 0, with the reason printed */
+static int flash_supported(void)
+{
+    char why[256];
+    if (flash_read(flash_text, sizeof(flash_text))) {
+        printf("iOS does not describe its flash (no IOFlashStorageDevice); nothing was done.\n");
+        return 0;
+    }
+    if (flash_check(flash_text, FLASH_PROFILE, why, sizeof(why))) {
+        printf("This iPad's flash is not the one this system supports; nothing was done.\n%s\n", why);
+        return 0;
+    }
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     char serial[32] = {0}, slot = 0;
@@ -273,8 +298,13 @@ int main(int argc, char **argv)
     enum slot_result decision;
     int booting, disk, error, kernel_in_place, child, log, input;
 
-    if (argc != 2 || (strcmp(argv[1], "check") && strcmp(argv[1], "boot")))
+    if (argc != 2 || (strcmp(argv[1], "check") && strcmp(argv[1], "boot") && strcmp(argv[1], "flash")))
         return 64;
+    if (!strcmp(argv[1], "flash")) {
+        int ok = flash_supported();
+        printf("%s%s", flash_text, ok ? "Supported.\n" : "");
+        return ok ? 0 : 77;
+    }
     booting = !strcmp(argv[1], "boot");
     if (setgid(0) || setuid(0) || getuid() != 0)
         return 65;
@@ -283,6 +313,8 @@ int main(int argc, char **argv)
         printf("This is not a supported iPad, or the Nerves package is damaged (%d).\n", error);
         return 70 + error;
     }
+    if (!flash_supported())
+        return 77;
     disk = open_nerves();
     if (disk < 0) {
         printf("There is no Nerves partition. Reinstall the package and restart the iPad.\n");

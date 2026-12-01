@@ -144,11 +144,33 @@ Fixed by design:
 Limits that are not by choice:
 
 - **The flash driver supports one flash package**, the one whose PPN
-  controller firmware identifies as `020076P`. Its geometry is built into
-  the driver. On another package the driver finds no valid flash layout and
-  stops without writing; the iPad shows the reason and returns to iOS.
-  Apple fitted flash from several manufacturers, so an iPad2,1 of the same
-  capacity may still differ.
+  controllers report firmware `020076P` and 2 CAUs of 2048 blocks. Its
+  geometry is built into the driver. Apple fitted flash from several
+  manufacturers, so an iPad2,1 of the same capacity may still differ: one
+  with firmware `010900P_R010000` and 2064 blocks per CAU has been reported.
+  Such an iPad is refused before anything is changed (see
+  [The flash check](#the-flash-check)).
+
+## The flash check
+
+Before the helper opens any disk, and before the partition tool reads or
+writes the partition table (so before the package's installation shrinks
+Data), both check that the flash is the one this system was built and
+tested for. iOS describes its flash in the IORegistry entry of class
+`IOFlashStorageDevice`; `ios/lib/flash_read.c` reads that entry's
+properties, its `controllers` array included, as `key=value` lines, and
+`ios/lib/flash_check.c` requires every line of `ios/lib/flash_profile.h` to
+be there with exactly that value: a PPN device with 2 controllers, each with
+firmware `020076P`, 2 CAUs of 2048 blocks of 256 MLC (128 SLC) pages of 8224
+bytes, and the disk's chip enables, block and page geometry and metadata
+size.
+
+On any other flash the launcher says so and stops, the partition tool exits
+with status 16 (the package's installation then leaves storage as it is),
+and nothing on the iPad has been read or changed;
+`nerves-ipad2-helper flash` prints what iOS reports and the first property
+that differs. In Linux the flash driver checks the controllers' firmware
+again before its first page read.
 - **All iPads present the same USB network addresses**, because they come
   from the kernel command line in the firmware. Connect one at a time to a
   computer, or change `g_cdc.host_addr` and `g_cdc.dev_addr` in

@@ -86,7 +86,7 @@ static id color(float r,float g,float b) {return [C("UIColor") colorWithRed:r gr
         execve("/usr/libexec/nerves-ipad2-helper",args,env);_exit(127);
     }
     /* The helper's exit status: 0 ready, 10 ready after installing the slot's
-     * kernel, 80 no firmware on the Nerves disk. */
+     * kernel, 77 unsupported flash, 80 no firmware on the Nerves disk. */
     int result=0;
     if(waitpid(check,&result,0)!=check||(result&0x7f)){
         [status setText:S("The boot helper stopped unexpectedly. Try again.")];return;
@@ -94,6 +94,9 @@ static id color(float r,float g,float b) {return [C("UIColor") colorWithRed:r gr
     int code=(result>>8)&0xff;
     if(code==80){
         [status setText:S("No firmware is installed yet.\nInstall one from your computer;\nsee the README.")];return;
+    }
+    if(code==77){
+        [status setText:S("This iPad's flash is not the one\nthis system supports. Nothing was\nchanged on the iPad.")];return;
     }
     if(code==75){
         [status setText:S("The Nerves partition is missing.\nRestart the iPad once after\ninstalling the package.")];return;

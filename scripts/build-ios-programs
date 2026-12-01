@@ -35,15 +35,18 @@ stub() {
 stub libSystem /usr/lib/libSystem.B.dylib _read _write _lseek _rename _unlink _sleep _waitpid _fork _execve __exit \
     _fopen _fread _fclose _malloc _free _memcmp _strcmp _CC_SHA256 _sysctlbyname _setgid _setuid _getuid _open _dup2 \
     _close _setsid _signal _sync _puts _printf _pread _pwrite _fsync _ioctl _fsctl _strtoul _arc4random_buf ___error \
-    _memcpy _memset _memmove dyld_stub_binder _dyld_stub_binder
+    _memcpy _memset _memmove _snprintf dyld_stub_binder _dyld_stub_binder
 stub libobjc /usr/lib/libobjc.A.dylib _objc_msgSend _objc_msgSend_stret _objc_getClass __objc_empty_cache \
     __objc_empty_vtable 'OBJC_CLASS_$_NSObject' 'OBJC_METACLASS_$_NSObject' '_OBJC_CLASS_$_NSObject' '_OBJC_METACLASS_$_NSObject'
 stub UIKit /System/Library/Frameworks/UIKit.framework/UIKit _UIApplicationMain
 stub IOKit /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit _IOPMSchedulePowerEvent \
-    _IOServiceMatching _IOServiceGetMatchingService _IORegistryEntryCreateCFProperty _IOObjectRelease
+    _IOServiceMatching _IOServiceGetMatchingService _IORegistryEntryCreateCFProperty \
+    _IORegistryEntryCreateCFProperties _IOObjectRelease
 stub CoreFoundation /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation \
     _CFDateCreate _CFAbsoluteTimeGetCurrent _CFStringCreateWithCString _CFGetTypeID _CFStringGetTypeID \
-    _CFStringGetCString _CFRelease
+    _CFStringGetCString _CFRelease _CFDictionaryGetCount _CFDictionaryGetKeysAndValues _CFArrayGetCount \
+    _CFArrayGetValueAtIndex _CFNumberGetTypeID _CFBooleanGetTypeID _CFDataGetTypeID _CFArrayGetTypeID \
+    _CFDictionaryGetTypeID _CFNumberGetValue _CFBooleanGetValue _CFDataGetLength _CFDataGetBytePtr
 
 # The helper checks the Apple-derived files against these sizes and hashes.
 {
@@ -59,12 +62,13 @@ build Nerves ios/app/Nerves.m
 build partition ios/partition/nerves-partition.c
 build gpt_plan ios/partition/gpt_plan.c
 build helper ios/helper/helper.c
-for unit in uboot_env slot img3 bootimage; do build "$unit" "ios/lib/$unit.c"; done
+for unit in uboot_env slot img3 bootimage flash_check flash_read; do build "$unit" "ios/lib/$unit.c"; done
 link -pie -e _main "$b/Nerves.o" "$b/stubs/libSystem.dylib" "$b/stubs/libobjc.dylib" "$b/stubs/UIKit.dylib" \
     -o "$out/Nerves"
 link -pie -e _main "$b/helper.o" "$b/gpt_plan.o" "$b/uboot_env.o" "$b/slot.o" "$b/img3.o" "$b/bootimage.o" \
-    "$b/stubs/libSystem.dylib" "$b/stubs/IOKit.dylib" "$b/stubs/CoreFoundation.dylib" -o "$out/nerves-ipad2-helper"
-link -pie -e _main "$b/partition.o" "$b/gpt_plan.o" "$b/stubs/libSystem.dylib" -o "$out/nerves-partition"
+    "$b/flash_check.o" "$b/flash_read.o" "$b/stubs/libSystem.dylib" "$b/stubs/IOKit.dylib" "$b/stubs/CoreFoundation.dylib" -o "$out/nerves-ipad2-helper"
+link -pie -e _main "$b/partition.o" "$b/gpt_plan.o" "$b/flash_check.o" "$b/flash_read.o" "$b/stubs/libSystem.dylib" \
+    "$b/stubs/IOKit.dylib" "$b/stubs/CoreFoundation.dylib" -o "$out/nerves-partition"
 for binary in Nerves nerves-ipad2-helper nerves-partition; do "$LDID" -S "$out/$binary"; done
 
 # Icons: the unmodified (white) Nerves logo on a plain dark background.

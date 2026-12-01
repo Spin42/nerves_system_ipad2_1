@@ -26,7 +26,7 @@ with IEx on its screen (serial number hidden).</em></p>
 |---|---|
 | Model identifier | iPad2,1 (board K93AP): iPad 2, Wi-Fi only |
 | Tested on | one MC769E/A (16 GB) |
-| Internal flash | the PPN package whose controller firmware is `020076P`; the flash driver refuses any other |
+| Internal flash | the PPN package whose controllers report firmware `020076P` and 2 CAUs of 2048 blocks; checked from iOS before anything is changed, any other is refused |
 | iOS | 9.3.5 (13G36), **already jailbroken**, with OpenSSH |
 | Computer | Linux, with a USB cable to the iPad |
 
@@ -34,9 +34,15 @@ with IEx on its screen (serial number hidden).</em></p>
 jailbreak it is outside the scope of this project.
 
 Other iPad 2 models (iPad2,2, iPad2,3, iPad2,4) are not supported. Even an
-iPad2,1 may not work: Apple fitted flash from several manufacturers, and the
-flash driver knows only the package of the tested iPad. On any other package
-it stops without writing, and the iPad returns to iOS.
+iPad2,1 may not work: Apple fitted flash from several manufacturers (one with
+firmware `010900P_R010000` and 2064 blocks per CAU is known), and the flash
+driver knows only the package of the tested iPad. The installer and the
+launcher compare the flash iOS reports with that package before they touch
+the partition table or the flash; on any other they stop, and storage is
+left as it was (the launcher package stays installed; `dpkg -r
+local.nerves.ipad2` removes it).
+`/usr/libexec/nerves-ipad2-helper flash`, run on iOS, shows what iOS reports
+and whether it is supported.
 
 ## How it works
 

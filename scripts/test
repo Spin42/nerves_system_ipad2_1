@@ -17,6 +17,9 @@ cc -std=gnu11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
 cc -std=gnu11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
     "$root/test/test_img3.c" "$root/ios/lib/img3.c" -o "$out/test_img3"
 "$out/test_img3"
+cc -std=gnu11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+    "$root/test/test_flash_check.c" "$root/ios/lib/flash_check.c" -o "$out/test_flash_check"
+"$out/test_flash_check"
 # The C packer must produce exactly what the reference packer produces, for
 # templates with and without a KBAG and for payloads of every padding.
 python3 - "$root" "$out" <<'PY'
